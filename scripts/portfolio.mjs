@@ -5,7 +5,14 @@
 //   node scripts/portfolio.mjs --json     # machine-readable
 //   SOLANA_RPC_URL=... node scripts/portfolio.mjs   # avoid public-RPC 429s
 
-import { collectAll } from "../portfolio/lib/collect.mjs";
+// Next.js loads .env.local for the dashboard; plain Node does not, so without this the
+// CLI would silently run without the API keys the dashboard has. Loaded before the
+// collectors are imported — a static import would be hoisted above this and could read
+// process.env at module scope before the file had been applied.
+try { process.loadEnvFile(new URL("../.env.local", import.meta.url)); }
+catch (e) { /* no .env.local, or Node < 20.6 — env can still come from the shell */ }
+
+var { collectAll } = await import("../portfolio/lib/collect.mjs");
 
 var argv = process.argv.slice(2);
 var showAll = argv.indexOf("--all") !== -1;

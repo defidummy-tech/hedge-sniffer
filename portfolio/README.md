@@ -117,15 +117,32 @@ Two deliberate non-obvious choices:
   BSC, so its token contracts are listed under `chainTokens.bsc` in `wallets.json` and
   read with on-chain `balanceOf`. A wrong address is harmless — the balance reads 0 and
   the row is dropped — but a token you buy later will not appear until it is added.
-  Set `ETHERSCAN_API_KEY` to auto-discover instead (Etherscan V2 covers BSC).
+  Set `ETHERSCAN_API_KEY` in `.env.local` to auto-discover instead — a **free** key is
+  enough, since discovery reads ERC-20 transfer history (`tokentx`) rather than the paid
+  `addresstokenbalance` endpoint. If the key is missing or rejected the collector falls
+  back to the configured list and says so in the warnings, rather than quietly
+  pretending auto-discovery worked.
 - **Public Solana RPC rate-limits.** Set `SOLANA_RPC_URL` to a paid endpoint if
   collection starts failing.
+
+## Secrets
+
+`.env.local` is gitignored and holds optional keys:
+
+| Variable | Effect |
+|---|---|
+| `ETHERSCAN_API_KEY` | Auto-discovers tokens on BNB Chain. Free tier is enough. |
+| `SOLANA_RPC_URL` | A paid Solana RPC; the public one rate-limits under load. |
+
+Both the CLI and the dashboard read it. Neither is required — without them the tracker
+uses the configured token list and the public RPC.
 
 ## Price sources
 
 | Asset class | Source | Key needed |
 |---|---|---|
 | Equities, FX | Yahoo Finance chart endpoint | no |
+| Kamino lending | Kamino public API | no |
 | EVM + Solana tokens | DefiLlama | no |
 | Hyperliquid | Hyperliquid info API | no |
 | Bitcoin | Blockstream + DefiLlama | no |

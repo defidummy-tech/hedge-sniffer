@@ -1,4 +1,4 @@
-import { createPublicClient, http, formatUnits } from "viem";
+import { createPublicClient, http, fallback, formatUnits } from "viem";
 import { mainnet, base, arbitrum, bsc } from "viem/chains";
 import { mkPosition } from "../types.mjs";
 import { llamaPrices } from "../prices.mjs";
@@ -6,13 +6,32 @@ import { classify } from "../spam.mjs";
 import { stakedInfo, lpInfo } from "../staked-assets.mjs";
 
 export var CHAINS = {
-  ethereum: { chain: mainnet,  rpc: "https://ethereum-rpc.publicnode.com", scan: "https://eth.blockscout.com",      llama: "ethereum",    native: "ETH",  nativeKey: "coingecko:ethereum" },
-  base:     { chain: base,     rpc: "https://mainnet.base.org",            scan: "https://base.blockscout.com",     llama: "base",        native: "ETH",  nativeKey: "coingecko:ethereum" },
-  arbitrum: { chain: arbitrum, rpc: "https://arb1.arbitrum.io/rpc",        scan: "https://arbitrum.blockscout.com", llama: "arbitrum",    native: "ETH",  nativeKey: "coingecko:ethereum" },
-  hyperevm: { chain: null,     rpc: "https://rpc.hyperliquid.xyz/evm",     scan: null,                              llama: "hyperliquid", native: "HYPE", nativeKey: "coingecko:hyperliquid" },
+  ethereum: {
+    chain: mainnet, llama: "ethereum", native: "ETH", nativeKey: "coingecko:ethereum",
+    scan: "https://eth.blockscout.com", etherscanChainId: 1,
+    rpcs: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://rpc.flashbots.net"],
+  },
+  base: {
+    chain: base, llama: "base", native: "ETH", nativeKey: "coingecko:ethereum",
+    scan: "https://base.blockscout.com", etherscanChainId: 8453,
+    rpcs: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"],
+  },
+  arbitrum: {
+    chain: arbitrum, llama: "arbitrum", native: "ETH", nativeKey: "coingecko:ethereum",
+    scan: "https://arbitrum.blockscout.com", etherscanChainId: 42161,
+    rpcs: ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org"],
+  },
+  hyperevm: {
+    chain: null, llama: "hyperliquid", native: "HYPE", nativeKey: "coingecko:hyperliquid",
+    scan: null, rpcs: ["https://rpc.hyperliquid.xyz/evm"],
+  },
   // BNB Chain has no keyless token-balance explorer, so discovery relies on the
-  // configured `chainTokens` list (or an ETHERSCAN_API_KEY, see discoverViaEtherscan).
-  bsc:      { chain: bsc,      rpc: "https://bsc-dataseed.binance.org",   scan: null, etherscanChainId: 56,        llama: "bsc",         native: "BNB",  nativeKey: "coingecko:binancecoin" },
+  // configured `chainTokens` list unless ETHERSCAN_API_KEY is set.
+  bsc: {
+    chain: bsc, llama: "bsc", native: "BNB", nativeKey: "coingecko:binancecoin",
+    scan: null, etherscanChainId: 56,
+    rpcs: ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com", "https://bsc-dataseed1.defibit.io"],
+  },
 };
 
 // Venice.ai StakingV2 (proxy 0x321b7ff7…). Staking VVV mints sVVV 1:1 and accrues
@@ -38,9 +57,22 @@ var STAKE_UNBONDING_ABI = [
   { name: "STAKING_TOKEN", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
 ];
 
+// One client per chain, with a fallback transport. Public RPCs rate-limit under the
+// burst of multicalls a full collection makes, and a rate-limited read silently drops
+// a position — exactly the kind of quiet disagreement with reality this tracker exists
+// to avoid. viem rotates to the next endpoint on failure.
+var clientCache = {};
 function clientFor(key) {
+  if (clientCache[key]) return clientCache[key];
   var c = CHAINS[key];
-  return createPublicClient({ chain: c.chain || undefined, transport: http(c.rpc) });
+  var urls = c.rpcs || [c.rpc];
+  clientCache[key] = createPublicClient({
+    chain: c.chain || undefined,
+    transport: fallback(urls.map(function (u) { return http(u, { retryCount: 2, retryDelay: 250, timeout: 20000 }); }),
+                        { rank: false }),
+    batch: { multicall: true },
+  });
+  return clientCache[key];
 }
 
 async function nativeBalance(key, addr) {
@@ -67,34 +99,56 @@ var TOKEN_META = [
  * index is treated as a candidate list only; `balanceOf` is the source of truth.
  */
 /**
- * Etherscan V2 multichain token discovery. Only used when ETHERSCAN_API_KEY is set;
- * it is the one way to auto-discover tokens on chains with no free explorer API
- * (BNB Chain in particular).
+ * Etherscan V2 multichain token discovery, used when ETHERSCAN_API_KEY is set. This is
+ * the only way to auto-discover tokens on chains with no free explorer API — BNB Chain
+ * in particular.
+ *
+ * Derived from ERC-20 transfer history (`tokentx`) rather than `addresstokenbalance`,
+ * which is a paid PRO endpoint and fails on a free key. Transfers only identify which
+ * contracts the address has touched; the balance of each is then read on-chain, so a
+ * token that was fully sold or migrated away simply drops out.
  */
 async function discoverViaEtherscan(key, addr) {
   var c = CHAINS[key];
   var apiKey = process.env.ETHERSCAN_API_KEY;
   if (!apiKey || !c.etherscanChainId) return [];
-  var url = "https://api.etherscan.io/v2/api?chainid=" + c.etherscanChainId +
-    "&module=account&action=addresstokenbalance&address=" + addr +
-    "&page=1&offset=200&apikey=" + apiKey;
-  var r = await fetch(url);
-  if (!r.ok) throw new Error("etherscan v2 HTTP " + r.status);
-  var j = await r.json();
-  if (j.status !== "1" || !Array.isArray(j.result)) return [];
-  return j.result.map(function (t) {
-    var dec = parseInt(t.TokenDivisor ? String(t.TokenDivisor).length - 1 : (t.TokenDecimal || 18), 10);
-    return {
-      contract: String(t.TokenAddress || "").toLowerCase(),
-      symbol: t.TokenSymbol || "?",
-      name: t.TokenName || null,
-      decimals: dec,
-      indexedQuantity: Number(t.TokenQuantity || 0) / Math.pow(10, dec),
-    };
-  }).filter(function (t) { return t.contract; });
+
+  var seen = {};
+  var out = [];
+  // Transfers are paged newest-first; a few pages cover any realistic history.
+  for (var page = 1; page <= 5; page++) {
+    var url = "https://api.etherscan.io/v2/api?chainid=" + c.etherscanChainId +
+      "&module=account&action=tokentx&address=" + addr +
+      "&page=" + page + "&offset=1000&sort=desc&apikey=" + apiKey;
+    var r = await fetch(url);
+    if (!r.ok) throw new Error("etherscan v2 HTTP " + r.status);
+    var j = await r.json();
+    // "No transactions found" comes back as status 0 and is not an error.
+    if (j.status !== "1" || !Array.isArray(j.result)) {
+      if (j.message && /rate limit|Max .* rate/i.test(j.message)) throw new Error("etherscan: " + j.message);
+      if (j.result && typeof j.result === "string" && /Invalid API Key/i.test(j.result)) {
+        throw new Error("etherscan: invalid API key");
+      }
+      break;
+    }
+    j.result.forEach(function (t) {
+      var contract = String(t.contractAddress || "").toLowerCase();
+      if (!contract || seen[contract]) return;
+      seen[contract] = true;
+      out.push({
+        contract: contract,
+        symbol: t.tokenSymbol || "?",
+        name: t.tokenName || null,
+        decimals: parseInt(t.tokenDecimal || "18", 10),
+        indexedQuantity: null, // transfers say nothing about the current balance
+      });
+    });
+    if (j.result.length < 1000) break;
+  }
+  return out;
 }
 
-async function discoverTokens(key, addr, extraContracts) {
+async function discoverTokens(key, addr, extraContracts, warnings) {
   var c = CHAINS[key];
   var candidates = [];
 
@@ -115,8 +169,21 @@ async function discoverTokens(key, addr, extraContracts) {
     })
       .filter(function (t) { return t.indexedQuantity > 0 && t.contract; });
   } else {
-    try { candidates = await discoverViaEtherscan(key, addr); }
-    catch (e) { /* fall through to the configured list */ }
+    try {
+      candidates = await discoverViaEtherscan(key, addr);
+    } catch (e) {
+      // Falling back to the configured list is fine, but say so: a key that was set
+      // and then silently ignored looks identical to auto-discovery working.
+      if (warnings) warnings.push(key + " auto-discovery failed (" + e.message +
+        "); using the configured chainTokens list only");
+      candidates = [];
+    }
+    // Only meaningful for chains Etherscan actually covers; HyperEVM has no chain id
+    // there, so silence is expected rather than a problem worth reporting.
+    if (!candidates.length && process.env.ETHERSCAN_API_KEY && c.etherscanChainId && warnings) {
+      warnings.push(key + " auto-discovery returned no tokens - check ETHERSCAN_API_KEY is valid; " +
+        "using the configured chainTokens list only");
+    }
   }
 
   // Tokens named explicitly in config. A wrong address is self-correcting: balanceOf
@@ -201,7 +268,7 @@ export async function collectEvm(wallet, opts) {
     } catch (e) { warnings.push(key + " native balance failed: " + e.message); }
 
     try {
-      var toks = await discoverTokens(key, addr, (wallet.chainTokens || {})[key]);
+      var toks = await discoverTokens(key, addr, (wallet.chainTokens || {})[key], warnings);
       /* eslint-disable no-loop-func */
       toks.forEach(function (t) {
         var pk = c.llama + ":" + t.contract;
