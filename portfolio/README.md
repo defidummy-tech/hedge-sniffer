@@ -25,6 +25,9 @@ Position types it picks up that a wallet-balance scan does not:
 | `mSOL`, `jitoSOL`, `bSOL` | Liquid-staked SOL |
 | `wNXM` | Wrapped Nexus Mutual stake |
 | Solana native stake accounts | Not token accounts at all — a separate program scan |
+| Raydium farm deposits | Staked RAY lives in a farm ledger account, not a token account |
+| Hyperliquid builder-dex perps | HIP-3 dexes need `clearinghouseState` **per dex name** |
+| Hyperliquid vault deposits | Reported only by `userVaultEquities` |
 
 ## Setup
 
@@ -85,15 +88,26 @@ Two deliberate non-obvious choices:
 
 - **Perps are valued at margin + unrealized PnL, not notional.** Counting notional
   would wildly overstate the portfolio.
-- **Venice staking rewards are not valued.** `getStakeInfo` reports a reward figure,
-  but Venice pays staking yield as VCU inference credits rather than VVV. Pricing that
-  figure at the VVV market rate would add a large amount of unsellable, fictional value,
-  so it is surfaced unvalued. Confirm the unit on venice.ai before trusting it.
+- **Explorer balances are re-read on-chain.** Blockscout is used to discover *which*
+  tokens an address has touched, but every balance is then verified with `balanceOf`
+  via multicall. Indexed balances go stale through token migrations — a completed
+  MKR→SKY conversion kept reporting the old MKR balance, which would have added several
+  thousand dollars of tokens that no longer exist. The index is a candidate list; the
+  chain is the truth.
+
+- **Two different staking contracts sit next to each other on Base.** `StakingV2`
+  (proxy `0x321b7ff7…`) is Venice.ai and stakes VVV into sVVV. The thirdweb
+  `StakingWithUnbonding` at `0xfF9Ddab7…` is Crestal Nation and stakes NATION. They are
+  easy to confuse because the wallet interacts with both; `StakingWithUnbonding` does
+  not expose `stakingToken()`, so its token must be read from `STAKING_TOKEN`. Reading
+  the wrong one and assuming the token mislabels one protocol's position as another's.
 
 ## Known gaps
 
-- **Raydium** — the collector checks CLMM position NFTs (via the position PDA) and farm
-  ledger accounts. If you stake Raydium from a wallet that isn't configured, add it.
+- **Raydium LP farms** — single-sided RAY staking is read and priced. Deposits into
+  *LP* farms are detected but listed unvalued, since pricing an LP token needs the
+  pool's reserves. CLMM position NFTs are detected via the position PDA.
+- **Raydium pending rewards** — not computed; it needs the farm's reward accumulator.
 - **Uniswap V3 LP** — a position NFT is held on Ethereum but is listed unvalued.
   Pricing it means reading the tick range and pool state.
 - **Solana NFTs** — listed unvalued. Floor prices need a marketplace API.

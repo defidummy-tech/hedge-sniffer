@@ -29,19 +29,33 @@
       "id": "sol-main",
       "label": "Solana",
       "address": "YOUR_SOLANA_ADDRESS",
-      "kind": "solana"
+      "kind": "solana",
+      "scanRaydium": true
     }
   ],
   "protocols": [
     {
       "id": "venice-staking",
-      "label": "Venice.ai VVV staking",
-      "kind": "evm-staking-contract",
+      "label": "Venice.ai",
+      "kind": "venice-staking-v2",
       "chain": "base",
-      "contract": "0xfF9Ddab714Aaf37D61d7837eC98dA4ec53f97202",
+      "contract": "0x321b7ff75154472B18EDb199033fF4D116F340Ff",
       "stakedToken": "0xacfE6019Ed1A7Dc6f7B508C02d1b04ec88cC21bf",
       "stakedTokenSymbol": "VVV",
-      "wallet": "evm-main"
+      "wallet": "evm-main",
+      "_note": "StakingV2 proxy (impl 0xe37A7920dbc11253ac6d031C29f592f71B348DCA). Staking VVV mints sVVV 1:1."
+    },
+    {
+      "id": "crestal-nation",
+      "label": "Crestal Nation",
+      "kind": "thirdweb-unbonding-staking",
+      "chain": "base",
+      "contract": "0xfF9Ddab714Aaf37D61d7837eC98dA4ec53f97202",
+      "stakedToken": "0x2f74f818e81685c8086Dd783837a4605a90474B8",
+      "stakedTokenSymbol": "NATION",
+      "decimals": 18,
+      "wallet": "evm-main",
+      "_note": "thirdweb StakingWithUnbonding. STAKING_TOKEN reads as NATION (Crestal Nation)."
     }
   ]
 }

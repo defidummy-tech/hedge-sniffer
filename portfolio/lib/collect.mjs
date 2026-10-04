@@ -3,8 +3,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collectHyperliquid } from "./collectors/hyperliquid.mjs";
-import { collectEvm, collectVeniceStaking } from "./collectors/evm.mjs";
+import { collectEvm, collectVeniceStaking, collectUnbondingStaking } from "./collectors/evm.mjs";
 import { collectSolana } from "./collectors/solana.mjs";
+import { collectRaydium } from "./collectors/raydium.mjs";
 import { collectBitcoin } from "./collectors/bitcoin.mjs";
 import { collectEquities } from "./collectors/equities.mjs";
 
@@ -56,13 +57,21 @@ export async function collectAll(opts) {
   (wallets.wallets || []).forEach(function (w) {
     if (w.kind === "hyperliquid") jobs.push({ name: w.id, run: function () { return collectHyperliquid(w, copts); } });
     else if (w.kind === "evm")    jobs.push({ name: w.id, run: function () { return collectEvm(w, copts); } });
-    else if (w.kind === "solana") jobs.push({ name: w.id, run: function () { return collectSolana(w, copts); } });
     else if (w.kind === "bitcoin")jobs.push({ name: w.id, run: function () { return collectBitcoin(w, copts); } });
+    else if (w.kind === "solana") {
+      jobs.push({ name: w.id, run: function () { return collectSolana(w, copts); } });
+      // Farm deposits live in program accounts, not token accounts, so they need
+      // their own scan — staked RAY is invisible to a wallet balance read.
+      if (w.scanRaydium) jobs.push({ name: w.id + ":raydium", run: function () { return collectRaydium(w, copts); } });
+    }
   });
   (wallets.protocols || []).forEach(function (p) {
-    if (p.kind === "evm-staking-contract" && p.id === "venice-staking") {
-      var w = (wallets.wallets || []).find(function (x) { return x.id === p.wallet; });
-      if (w) jobs.push({ name: p.id, run: function () { return collectVeniceStaking(p, w); } });
+    var w = (wallets.wallets || []).find(function (x) { return x.id === p.wallet; });
+    if (!w) { return; }
+    if (p.kind === "venice-staking-v2") {
+      jobs.push({ name: p.id, run: function () { return collectVeniceStaking(p, w); } });
+    } else if (p.kind === "thirdweb-unbonding-staking") {
+      jobs.push({ name: p.id, run: function () { return collectUnbondingStaking(p, w); } });
     }
   });
   jobs.push({ name: "equities", run: function () { return collectEquities(equities); } });

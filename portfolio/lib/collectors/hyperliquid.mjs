@@ -1,5 +1,4 @@
 import { mkPosition } from "../types.mjs";
-import { hlMids } from "../prices.mjs";
 
 var API = "https://api.hyperliquid.xyz/info";
 
@@ -12,44 +11,85 @@ async function info(body) {
   return r.json();
 }
 
+/**
+ * Builder-deployed perp dexes (HIP-3) are separate order books with their own
+ * clearinghouse. A plain `clearinghouseState` call returns ONLY the main dex, so
+ * positions on xyz / Ventuals / Felix / etc. are invisible unless each dex is queried
+ * by name. This is the single biggest gap in naive Hyperliquid tracking.
+ */
+async function listDexes() {
+  var dexes = await info({ type: "perpDexs" });
+  var names = [""]; // "" is the main dex
+  (dexes || []).forEach(function (d) {
+    if (d && d.name) names.push(d.name);
+  });
+  return names;
+}
+
+function midsFor(dex) {
+  return info(dex ? { type: "allMids", dex: dex } : { type: "allMids" })
+    .catch(function () { return {}; });
+}
+
 export async function collectHyperliquid(wallet) {
   var addr = wallet.address;
   var out = [];
   var warnings = [];
 
-  var results = await Promise.allSettled([
-    info({ type: "clearinghouseState", user: addr }),
-    info({ type: "spotClearinghouseState", user: addr }),
-    info({ type: "delegations", user: addr }),
-    info({ type: "delegatorSummary", user: addr }),
-    hlMids(),
-  ]);
-  var perps = results[0].status === "fulfilled" ? results[0].value : null;
-  var spot = results[1].status === "fulfilled" ? results[1].value : null;
-  var dels = results[2].status === "fulfilled" ? results[2].value : null;
-  var dsum = results[3].status === "fulfilled" ? results[3].value : null;
-  var mids = results[4].status === "fulfilled" ? results[4].value : {};
-  results.forEach(function (r, i) {
-    if (r.status === "rejected") warnings.push("hyperliquid call " + i + " failed: " + r.reason.message);
-  });
+  var dexNames = [""];
+  try { dexNames = await listDexes(); }
+  catch (e) { warnings.push("perpDexs list failed, main dex only: " + e.message); }
 
-  // --- Perps. Value = unrealized PnL + margin, NOT notional. Notional would wildly
-  // overstate the portfolio, which is the classic perp-tracking bug. ---
-  if (perps) {
-    (perps.assetPositions || []).forEach(function (ap) {
+  // --- Perps, per dex ---
+  // Fanned out rather than looped: there are ~11 builder dexes and a serial walk adds
+  // tens of seconds to every refresh. Each dex still fails independently.
+  var dexStates = await Promise.all(dexNames.map(async function (dex) {
+    try {
+      var both = await Promise.all([
+        info(dex ? { type: "clearinghouseState", user: addr, dex: dex }
+                 : { type: "clearinghouseState", user: addr }),
+        midsFor(dex),
+      ]);
+      return { dex: dex, state: both[0], mids: both[1] };
+    } catch (e) {
+      return { dex: dex, error: e.message };
+    }
+  }));
+
+  for (var i = 0; i < dexStates.length; i++) {
+    var dex = dexStates[i].dex;
+    if (dexStates[i].error) {
+      warnings.push("dex " + (dex || "main") + " state failed: " + dexStates[i].error);
+      continue;
+    }
+    var state = dexStates[i].state;
+    var mids = dexStates[i].mids;
+    var label = dex ? "Hyperliquid " + dex + " (perp)" : "Hyperliquid (perp)";
+
+    (state.assetPositions || []).forEach(function (ap) {
       var p = ap.position;
       var szi = parseFloat(p.szi || "0");
       if (!szi) return;
-      var mark = parseFloat(mids[p.coin] || "0") || null;
+      // Builder-dex coins come back namespaced, e.g. "xyz:NVDA".
+      var bare = p.coin.indexOf(":") >= 0 ? p.coin.split(":")[1] : p.coin;
+      var mark = parseFloat(mids[p.coin] || mids[bare] || "0") || null;
       out.push(mkPosition({
-        id: "hl:perp:" + p.coin,
-        source: "hyperliquid", venue: "Hyperliquid (perp)", kind: "perp",
-        symbol: p.coin, name: p.coin + " perpetual",
-        quantity: szi, price: mark,
+        id: "hl:perp:" + (dex || "main") + ":" + bare,
+        source: "hyperliquid",
+        venue: label,
+        kind: "perp",
+        symbol: bare,
+        name: bare + " perpetual" + (dex ? " (" + dex + " dex)" : ""),
+        quantity: szi,
+        price: mark,
+        // Margin + unrealized PnL is what the position is WORTH to the account.
+        // Notional would massively overstate a leveraged book.
         usdValue: parseFloat(p.marginUsed || "0") + parseFloat(p.unrealizedPnl || "0"),
-        priceSource: "hyperliquid:allMids",
-        flags: ["value = margin + unrealized PnL, not notional"],
+        priceSource: "hyperliquid:allMids" + (dex ? ":" + dex : ""),
+        flags: ["value = margin + unrealized PnL, not notional ($" +
+          Math.round(parseFloat(p.positionValue || "0")).toLocaleString() + ")"],
         meta: {
+          dex: dex || "main",
           side: szi > 0 ? "long" : "short",
           entryPx: parseFloat(p.entryPx || "0"),
           notionalUsd: parseFloat(p.positionValue || "0"),
@@ -60,23 +100,43 @@ export async function collectHyperliquid(wallet) {
         },
       }));
     });
-    var withdrawable = parseFloat(perps.withdrawable || "0");
-    if (withdrawable > 0) {
+
+    // Collateral sitting idle in this dex's clearinghouse.
+    var free = parseFloat(state.withdrawable || "0");
+    if (free > 0.01) {
       out.push(mkPosition({
-        id: "hl:perp:freecollateral", source: "hyperliquid",
-        venue: "Hyperliquid (perp)", kind: "spot", symbol: "USDC",
-        name: "Free collateral", quantity: withdrawable, price: 1,
-        usdValue: withdrawable, priceSource: "hyperliquid:clearinghouseState",
+        id: "hl:free:" + (dex || "main"),
+        source: "hyperliquid", venue: label, kind: "spot",
+        symbol: "USDC", name: "Free collateral" + (dex ? " (" + dex + " dex)" : ""),
+        quantity: free, price: 1, usdValue: free,
+        priceSource: "hyperliquid:clearinghouseState",
+        meta: { dex: dex || "main" },
       }));
     }
   }
 
-  // --- Spot balances ---
+  // --- Spot, staking, vaults (main dex only) ---
+  var rest = await Promise.allSettled([
+    info({ type: "spotClearinghouseState", user: addr }),
+    info({ type: "delegations", user: addr }),
+    info({ type: "delegatorSummary", user: addr }),
+    info({ type: "userVaultEquities", user: addr }),
+    midsFor(""),
+  ]);
+  var spot = rest[0].status === "fulfilled" ? rest[0].value : null;
+  var dels = rest[1].status === "fulfilled" ? rest[1].value : null;
+  var dsum = rest[2].status === "fulfilled" ? rest[2].value : null;
+  var vaults = rest[3].status === "fulfilled" ? rest[3].value : null;
+  var mainMids = rest[4].status === "fulfilled" ? rest[4].value : {};
+  ["spot", "delegations", "delegatorSummary", "vaultEquities"].forEach(function (n, i) {
+    if (rest[i].status === "rejected") warnings.push(n + " failed: " + rest[i].reason.message);
+  });
+
   if (spot) {
     (spot.balances || []).forEach(function (b) {
       var total = parseFloat(b.total || "0");
       if (total <= 0) return;
-      var px = /^USD/.test(b.coin) ? 1 : parseFloat(mids[b.coin] || mids["@" + b.coin] || "0") || null;
+      var px = /^USD/.test(b.coin) ? 1 : parseFloat(mainMids[b.coin] || mainMids["@" + b.coin] || "0") || null;
       out.push(mkPosition({
         id: "hl:spot:" + b.coin,
         source: "hyperliquid", venue: "Hyperliquid (spot)", kind: "spot",
@@ -84,26 +144,42 @@ export async function collectHyperliquid(wallet) {
         price: px, usdValue: px == null ? null : total * px,
         bucket: px == null ? "unpriced" : "ok",
         priceSource: px == null ? null : (/^USD/.test(b.coin) ? "assumed-stablecoin-1usd" : "hyperliquid:allMids"),
-        flags: parseFloat(b.hold || "0") > 0
-          ? ["" + b.hold + " held as open-order margin"] : [],
+        flags: parseFloat(b.hold || "0") > 0 ? [b.hold + " held as open-order margin"] : [],
         meta: { hold: parseFloat(b.hold || "0") },
       }));
     });
   }
 
-  // --- Staking (delegations). The part generic trackers drop entirely. ---
+  // --- Vault deposits: real equity, reported by no wallet scan ---
+  if (vaults && vaults.length) {
+    vaults.forEach(function (v) {
+      var eq = parseFloat(v.equity || "0");
+      if (eq <= 0.01) return;
+      var locked = v.lockedUntilTimestamp && v.lockedUntilTimestamp > Date.now();
+      out.push(mkPosition({
+        id: "hl:vault:" + v.vaultAddress,
+        source: "hyperliquid", venue: "Hyperliquid (vault)", kind: "staked",
+        symbol: "USDC", name: "Vault deposit " + v.vaultAddress.slice(0, 10) + "…",
+        quantity: eq, price: 1, usdValue: eq,
+        priceSource: "hyperliquid:userVaultEquities",
+        flags: locked ? ["locked until " + new Date(v.lockedUntilTimestamp).toISOString().slice(0, 10)] : [],
+        meta: { vaultAddress: v.vaultAddress, lockedUntil: v.lockedUntilTimestamp, locked: !!locked },
+      }));
+    });
+  }
+
+  // --- Validator delegations ---
   if (dels && dels.length) {
-    var hypePx = parseFloat(mids.HYPE || "0") || null;
-    dels.forEach(function (d, i) {
+    var hypePx = parseFloat(mainMids.HYPE || "0") || null;
+    dels.forEach(function (d) {
       var amt = parseFloat(d.amount || "0");
       if (amt <= 0) return;
       var locked = d.lockedUntilTimestamp && d.lockedUntilTimestamp > Date.now();
       out.push(mkPosition({
         id: "hl:stake:" + d.validator,
         source: "hyperliquid", venue: "Hyperliquid (staked)", kind: "staked",
-        symbol: "HYPE", name: "HYPE delegated to validator " + d.validator.slice(0, 10) + "…",
-        quantity: amt, price: hypePx,
-        usdValue: hypePx == null ? null : amt * hypePx,
+        symbol: "HYPE", name: "HYPE delegated to " + d.validator.slice(0, 10) + "…",
+        quantity: amt, price: hypePx, usdValue: hypePx == null ? null : amt * hypePx,
         priceSource: hypePx == null ? null : "hyperliquid:allMids",
         flags: locked ? ["locked until " + new Date(d.lockedUntilTimestamp).toISOString().slice(0, 10)] : [],
         meta: { validator: d.validator, lockedUntil: d.lockedUntilTimestamp, locked: !!locked },
@@ -111,14 +187,14 @@ export async function collectHyperliquid(wallet) {
     });
   }
   if (dsum && parseFloat(dsum.totalPendingWithdrawal || "0") > 0) {
-    var hp = parseFloat(mids.HYPE || "0") || null;
+    var hp = parseFloat(mainMids.HYPE || "0") || null;
     var amt2 = parseFloat(dsum.totalPendingWithdrawal);
     out.push(mkPosition({
       id: "hl:unstaking", source: "hyperliquid", venue: "Hyperliquid (unstaking)",
       kind: "unbonding", symbol: "HYPE", name: "HYPE pending withdrawal",
       quantity: amt2, price: hp, usdValue: hp == null ? null : amt2 * hp,
       priceSource: hp == null ? null : "hyperliquid:allMids",
-      flags: ["" + dsum.nPendingWithdrawals + " pending withdrawal(s)"],
+      flags: [dsum.nPendingWithdrawals + " pending withdrawal(s)"],
     }));
   }
 

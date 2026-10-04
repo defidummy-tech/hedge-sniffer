@@ -12,15 +12,28 @@ export var CHAINS = {
   hyperevm: { chain: null,     rpc: "https://rpc.hyperliquid.xyz/evm",     scan: null,                              llama: "hyperliquid", native: "HYPE", nativeKey: "coingecko:hyperliquid" },
 };
 
-var VENICE_STAKE_ABI = [{
-  name: "getStakeInfo", type: "function", stateMutability: "view",
-  inputs: [{ name: "_staker", type: "address" }],
-  outputs: [
-    { name: "_tokensStaked", type: "uint256" }, { name: "_rewards", type: "uint256" },
-    { name: "_unbondingAmount", type: "uint256" }, { name: "_timeUntilUnbondingComplete", type: "uint256" },
-    { name: "_firstStakeTime", type: "uint128" },
-  ],
-}];
+// Venice.ai StakingV2 (proxy 0x321b7ff7…). Staking VVV mints sVVV 1:1 and accrues
+// rewards in VVV. NOT the thirdweb StakingWithUnbonding contract that sits nearby on
+// Base — that one belongs to Crestal Nation and stakes NATION.
+var STAKING_V2_ABI = [
+  { name: "balanceOf", type: "function", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
+  { name: "balanceOfUnlocked", type: "function", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
+  { name: "pendingRewards", type: "function", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
+];
+
+// thirdweb StakingWithUnbonding, used by Crestal Nation for NATION.
+var STAKE_UNBONDING_ABI = [
+  {
+    name: "getStakeInfo", type: "function", stateMutability: "view",
+    inputs: [{ name: "_staker", type: "address" }],
+    outputs: [
+      { name: "_tokensStaked", type: "uint256" }, { name: "_rewards", type: "uint256" },
+      { name: "_unbondingAmount", type: "uint256" }, { name: "_timeUntilUnbondingComplete", type: "uint256" },
+      { name: "_firstStakeTime", type: "uint128" },
+    ],
+  },
+  { name: "STAKING_TOKEN", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+];
 
 function clientFor(key) {
   var c = CHAINS[key];
@@ -32,25 +45,69 @@ async function nativeBalance(key, addr) {
   return Number(formatUnits(bal, 18));
 }
 
+var BALANCE_OF = [{
+  name: "balanceOf", type: "function", stateMutability: "view",
+  inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }],
+}];
+
+/**
+ * Discover tokens via the explorer index, then RE-READ every balance on-chain.
+ *
+ * The indexer is good at answering "which tokens has this address ever touched" but its
+ * cached balances go stale — a token migration (MKR -> SKY) can leave the old balance
+ * showing indefinitely, which silently inflates the portfolio by a real amount. The
+ * index is treated as a candidate list only; `balanceOf` is the source of truth.
+ */
 async function discoverTokens(key, addr) {
   var c = CHAINS[key];
   if (!c.scan) return [];
   var r = await fetch(c.scan + "/api/v2/addresses/" + addr + "/token-balances");
   if (!r.ok) throw new Error(key + " token discovery HTTP " + r.status);
   var j = await r.json();
-  return (j || [])
+
+  var candidates = (j || [])
     .filter(function (t) { return t.token && t.token.type === "ERC-20"; })
     .map(function (t) {
-      var dec = parseInt(t.token.decimals || "18", 10);
       return {
         contract: String(t.token.address_hash || t.token.address || "").toLowerCase(),
         symbol: t.token.symbol || "?",
         name: t.token.name || null,
-        quantity: Number(t.value) / Math.pow(10, dec),
-        decimals: dec,
+        decimals: parseInt(t.token.decimals || "18", 10),
+        indexedQuantity: Number(t.value) / Math.pow(10, parseInt(t.token.decimals || "18", 10)),
       };
     })
-    .filter(function (t) { return t.quantity > 0 && t.contract; });
+    .filter(function (t) { return t.indexedQuantity > 0 && t.contract; });
+
+  if (!candidates.length) return [];
+
+  var client = clientFor(key);
+  var verified = [];
+  try {
+    var results = await client.multicall({
+      allowFailure: true,
+      contracts: candidates.map(function (t) {
+        return { address: t.contract, abi: BALANCE_OF, functionName: "balanceOf", args: [addr] };
+      }),
+    });
+    results.forEach(function (res, i) {
+      var t = candidates[i];
+      if (res.status !== "success") { verified.push(t); return; } // fall back to index
+      var live = Number(formatUnits(res.result, t.decimals));
+      if (live <= 0) return; // migrated away or spent; index was stale
+      t.quantity = live;
+      if (t.indexedQuantity && Math.abs(live - t.indexedQuantity) / t.indexedQuantity > 0.01) {
+        t.staleIndex = t.indexedQuantity;
+      }
+      verified.push(t);
+    });
+  } catch (e) {
+    // No multicall on this chain - fall back to indexed values rather than dropping all.
+    candidates.forEach(function (t) { t.quantity = t.indexedQuantity; t.unverified = true; });
+    return candidates;
+  }
+
+  verified.forEach(function (t) { if (t.quantity == null) t.quantity = t.indexedQuantity; });
+  return verified.filter(function (t) { return t.quantity > 0; });
 }
 
 export async function collectEvm(wallet, opts) {
@@ -107,6 +164,8 @@ export async function collectEvm(wallet, opts) {
     var flags = cls.reasons.slice();
     if (sInfo) flags.push(sInfo.note + " (via " + sInfo.via + ")");
     if (lInfo) flags.push(lInfo.protocol + " - " + lInfo.note);
+    if (t.staleIndex) flags.push("explorer index showed " + t.staleIndex + "; on-chain balanceOf used instead");
+    if (t.unverified) flags.push("balance from explorer index, not verified on-chain");
 
     var venueBase = t.chainKey.charAt(0).toUpperCase() + t.chainKey.slice(1);
     positions.push(mkPosition({
@@ -129,27 +188,27 @@ export async function collectEvm(wallet, opts) {
   return { positions: positions, warnings: warnings };
 }
 
+
 /**
- * Venice.ai VVV staking (thirdweb StakingWithUnbonding on Base).
+ * Venice.ai VVV staking — StakingV2 behind proxy 0x321b7ff7….
  *
- * The contract's `_rewards` is deliberately NOT valued. Venice pays staking yield as
- * VCU inference credits rather than VVV tokens, so multiplying that figure by the VVV
- * market price would invent a large amount of money that cannot be sold. It is surfaced
- * as a separate unvalued row instead.
+ * Staked VVV is represented by sVVV (1:1), and rewards accrue in VVV. Read via
+ * `balanceOf` / `pendingRewards` on the proxy.
  */
 export async function collectVeniceStaking(proto, wallet) {
   var positions = [];
   var warnings = [];
   try {
     var client = clientFor(proto.chain);
-    var si = await client.readContract({
-      address: proto.contract, abi: VENICE_STAKE_ABI,
-      functionName: "getStakeInfo", args: [wallet.address],
+    var reads = await client.multicall({
+      allowFailure: true,
+      contracts: ["balanceOf", "balanceOfUnlocked", "pendingRewards"].map(function (fn) {
+        return { address: proto.contract, abi: STAKING_V2_ABI, functionName: fn, args: [wallet.address] };
+      }),
     });
-    var staked = Number(formatUnits(si[0], 18));
-    var rewards = Number(formatUnits(si[1], 18));
-    var unbonding = Number(formatUnits(si[2], 18));
-    var firstStake = Number(si[4]);
+    var val = function (i) { return reads[i].status === "success" ? Number(formatUnits(reads[i].result, 18)) : null; };
+    var staked = val(0), unlocked = val(1), rewards = val(2);
+    if (staked == null) throw new Error("balanceOf failed");
 
     var pk = "base:" + String(proto.stakedToken).toLowerCase();
     var prices = await llamaPrices([pk]);
@@ -157,39 +216,76 @@ export async function collectVeniceStaking(proto, wallet) {
     var price = pr ? pr.price : null;
 
     if (staked > 0) {
+      var lockedAmt = unlocked == null ? null : staked - unlocked;
       positions.push(mkPosition({
         id: "venice:staked", source: "evm:base", venue: "Venice.ai (staked)", kind: "staked",
-        symbol: proto.stakedTokenSymbol, name: "VVV staked on Venice.ai",
+        symbol: "sVVV", name: "VVV staked on Venice.ai",
         quantity: staked, price: price, usdValue: price == null ? null : staked * price,
         priceSource: pr ? pr.source : null,
-        meta: { contract: proto.contract, firstStakeAt: firstStake ? new Date(firstStake * 1000).toISOString() : null },
+        flags: lockedAmt && lockedAmt > 1e-9 ? [lockedAmt.toFixed(4) + " locked"] : [],
+        meta: { contract: proto.contract, unlocked: unlocked, locked: lockedAmt },
       }));
     }
-    if (unbonding > 0) {
-      positions.push(mkPosition({
-        id: "venice:unbonding", source: "evm:base", venue: "Venice.ai (unbonding)", kind: "unbonding",
-        symbol: proto.stakedTokenSymbol, name: "VVV unbonding",
-        quantity: unbonding, price: price, usdValue: price == null ? null : unbonding * price,
-        priceSource: pr ? pr.source : null,
-        flags: ["unbonding completes in " + Number(si[3]) + "s"],
-      }));
-    }
-    if (rewards > 0) {
+    if (rewards && rewards > 0) {
       positions.push(mkPosition({
         id: "venice:rewards", source: "evm:base", venue: "Venice.ai (rewards)", kind: "claimable",
-        symbol: proto.stakedTokenSymbol + "?", name: "Unclaimed Venice staking rewards",
-        quantity: rewards, price: null, usdValue: null, bucket: "unverified",
-        flags: [
-          "NOT valued: reward unit unconfirmed",
-          "Venice pays staking yield as VCU inference credits, not VVV",
-          "at the VVV price this would read as ~$" + Math.round(rewards * (price || 0)).toLocaleString() + " of likely-fictional value",
-          "confirm on venice.ai before trusting this",
-        ],
-        meta: { rawRewards: rewards, vvvPriceIfItWereVVV: price },
+        symbol: "VVV", name: "Unclaimed Venice staking rewards",
+        quantity: rewards, price: price, usdValue: price == null ? null : rewards * price,
+        priceSource: pr ? pr.source : null,
+        meta: { contract: proto.contract },
       }));
     }
   } catch (e) {
     warnings.push("Venice staking read failed: " + e.message);
+  }
+  return { positions: positions, warnings: warnings };
+}
+
+/**
+ * Generic thirdweb StakingWithUnbonding reader (Crestal Nation / NATION, and any other
+ * deployment of the same contract). `getStakeInfo` returns staked, rewards and unbonding
+ * in the staking token's units; the token itself comes from `STAKING_TOKEN`.
+ */
+export async function collectUnbondingStaking(proto, wallet) {
+  var positions = [];
+  var warnings = [];
+  try {
+    var client = clientFor(proto.chain);
+    var si = await client.readContract({
+      address: proto.contract, abi: STAKE_UNBONDING_ABI,
+      functionName: "getStakeInfo", args: [wallet.address],
+    });
+    var dec = proto.decimals == null ? 18 : proto.decimals;
+    var staked = Number(formatUnits(si[0], dec));
+    var rewards = Number(formatUnits(si[1], dec));
+    var unbonding = Number(formatUnits(si[2], dec));
+
+    var price = null, src = null;
+    if (proto.stakedToken) {
+      var pk = proto.chain + ":" + String(proto.stakedToken).toLowerCase();
+      var prices = await llamaPrices([pk]);
+      if (prices[pk]) { price = prices[pk].price; src = prices[pk].source; }
+    }
+    var sym = proto.stakedTokenSymbol || "?";
+    var label = proto.label || "Staking";
+
+    function add(id, kind, venue, name, amt, extraFlags) {
+      if (!(amt > 0)) return;
+      positions.push(mkPosition({
+        id: id, source: "evm:" + proto.chain, venue: venue, kind: kind,
+        symbol: sym, name: name, quantity: amt,
+        price: price, usdValue: price == null ? null : amt * price,
+        bucket: price == null ? "unpriced" : "ok",
+        priceSource: src, flags: extraFlags || [],
+        meta: { contract: proto.contract },
+      }));
+    }
+    add(proto.id + ":staked", "staked", label + " (staked)", sym + " staked", staked);
+    add(proto.id + ":rewards", "claimable", label + " (rewards)", "Unclaimed " + sym + " rewards", rewards);
+    add(proto.id + ":unbonding", "unbonding", label + " (unbonding)", sym + " unbonding", unbonding,
+        ["unbonding completes in " + Number(si[3]) + "s"]);
+  } catch (e) {
+    warnings.push((proto.label || proto.id) + " read failed: " + e.message);
   }
   return { positions: positions, warnings: warnings };
 }
