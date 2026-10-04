@@ -10,8 +10,14 @@
         "ethereum",
         "base",
         "arbitrum",
-        "hyperevm"
-      ]
+        "hyperevm",
+        "bsc"
+      ],
+      "chainTokens": {
+        "bsc": [
+          "0xTOKEN_CONTRACT_ADDRESS_ON_BNB_CHAIN"
+        ]
+      }
     },
     {
       "id": "hl-main",
@@ -30,7 +36,8 @@
       "label": "Solana",
       "address": "YOUR_SOLANA_ADDRESS",
       "kind": "solana",
-      "scanRaydium": true
+      "scanRaydium": true,
+      "scanKamino": true
     }
   ],
   "protocols": [
@@ -57,5 +64,6 @@
       "wallet": "evm-main",
       "_note": "thirdweb StakingWithUnbonding. STAKING_TOKEN reads as NATION (Crestal Nation)."
     }
-  ]
+  ],
+  "_chainTokensNote": "BNB Chain has no keyless token-discovery API, so list its token contracts here and they are read with on-chain balanceOf. A wrong address self-corrects: the balance reads 0 and the row is dropped. Set ETHERSCAN_API_KEY to auto-discover instead."
 }

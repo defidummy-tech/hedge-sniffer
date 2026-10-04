@@ -1,5 +1,5 @@
 import { createPublicClient, http, formatUnits } from "viem";
-import { mainnet, base, arbitrum } from "viem/chains";
+import { mainnet, base, arbitrum, bsc } from "viem/chains";
 import { mkPosition } from "../types.mjs";
 import { llamaPrices } from "../prices.mjs";
 import { classify } from "../spam.mjs";
@@ -10,6 +10,9 @@ export var CHAINS = {
   base:     { chain: base,     rpc: "https://mainnet.base.org",            scan: "https://base.blockscout.com",     llama: "base",        native: "ETH",  nativeKey: "coingecko:ethereum" },
   arbitrum: { chain: arbitrum, rpc: "https://arb1.arbitrum.io/rpc",        scan: "https://arbitrum.blockscout.com", llama: "arbitrum",    native: "ETH",  nativeKey: "coingecko:ethereum" },
   hyperevm: { chain: null,     rpc: "https://rpc.hyperliquid.xyz/evm",     scan: null,                              llama: "hyperliquid", native: "HYPE", nativeKey: "coingecko:hyperliquid" },
+  // BNB Chain has no keyless token-balance explorer, so discovery relies on the
+  // configured `chainTokens` list (or an ETHERSCAN_API_KEY, see discoverViaEtherscan).
+  bsc:      { chain: bsc,      rpc: "https://bsc-dataseed.binance.org",   scan: null, etherscanChainId: 56,        llama: "bsc",         native: "BNB",  nativeKey: "coingecko:binancecoin" },
 };
 
 // Venice.ai StakingV2 (proxy 0x321b7ff7…). Staking VVV mints sVVV 1:1 and accrues
@@ -49,6 +52,11 @@ var BALANCE_OF = [{
   name: "balanceOf", type: "function", stateMutability: "view",
   inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }],
 }];
+var TOKEN_META = [
+  { name: "decimals", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "uint8" }] },
+  { name: "symbol", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
+  { name: "name", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
+];
 
 /**
  * Discover tokens via the explorer index, then RE-READ every balance on-chain.
@@ -58,14 +66,43 @@ var BALANCE_OF = [{
  * showing indefinitely, which silently inflates the portfolio by a real amount. The
  * index is treated as a candidate list only; `balanceOf` is the source of truth.
  */
-async function discoverTokens(key, addr) {
+/**
+ * Etherscan V2 multichain token discovery. Only used when ETHERSCAN_API_KEY is set;
+ * it is the one way to auto-discover tokens on chains with no free explorer API
+ * (BNB Chain in particular).
+ */
+async function discoverViaEtherscan(key, addr) {
   var c = CHAINS[key];
-  if (!c.scan) return [];
-  var r = await fetch(c.scan + "/api/v2/addresses/" + addr + "/token-balances");
-  if (!r.ok) throw new Error(key + " token discovery HTTP " + r.status);
+  var apiKey = process.env.ETHERSCAN_API_KEY;
+  if (!apiKey || !c.etherscanChainId) return [];
+  var url = "https://api.etherscan.io/v2/api?chainid=" + c.etherscanChainId +
+    "&module=account&action=addresstokenbalance&address=" + addr +
+    "&page=1&offset=200&apikey=" + apiKey;
+  var r = await fetch(url);
+  if (!r.ok) throw new Error("etherscan v2 HTTP " + r.status);
   var j = await r.json();
+  if (j.status !== "1" || !Array.isArray(j.result)) return [];
+  return j.result.map(function (t) {
+    var dec = parseInt(t.TokenDivisor ? String(t.TokenDivisor).length - 1 : (t.TokenDecimal || 18), 10);
+    return {
+      contract: String(t.TokenAddress || "").toLowerCase(),
+      symbol: t.TokenSymbol || "?",
+      name: t.TokenName || null,
+      decimals: dec,
+      indexedQuantity: Number(t.TokenQuantity || 0) / Math.pow(10, dec),
+    };
+  }).filter(function (t) { return t.contract; });
+}
 
-  var candidates = (j || [])
+async function discoverTokens(key, addr, extraContracts) {
+  var c = CHAINS[key];
+  var candidates = [];
+
+  if (c.scan) {
+    var r = await fetch(c.scan + "/api/v2/addresses/" + addr + "/token-balances");
+    if (!r.ok) throw new Error(key + " token discovery HTTP " + r.status);
+    var j = await r.json();
+    candidates = (j || [])
     .filter(function (t) { return t.token && t.token.type === "ERC-20"; })
     .map(function (t) {
       return {
@@ -76,22 +113,53 @@ async function discoverTokens(key, addr) {
         indexedQuantity: Number(t.value) / Math.pow(10, parseInt(t.token.decimals || "18", 10)),
       };
     })
-    .filter(function (t) { return t.indexedQuantity > 0 && t.contract; });
+      .filter(function (t) { return t.indexedQuantity > 0 && t.contract; });
+  } else {
+    try { candidates = await discoverViaEtherscan(key, addr); }
+    catch (e) { /* fall through to the configured list */ }
+  }
+
+  // Tokens named explicitly in config. A wrong address is self-correcting: balanceOf
+  // returns 0 below and the row is dropped, so a bad guess cannot invent a holding.
+  var seen = {};
+  candidates.forEach(function (t) { seen[t.contract] = true; });
+  (extraContracts || []).forEach(function (a) {
+    var lc = String(a).toLowerCase();
+    if (!seen[lc]) { seen[lc] = true; candidates.push({ contract: lc, symbol: "?", name: null, decimals: 18, indexedQuantity: null, fromConfig: true }); }
+  });
 
   if (!candidates.length) return [];
 
   var client = clientFor(key);
   var verified = [];
   try {
-    var results = await client.multicall({
-      allowFailure: true,
-      contracts: candidates.map(function (t) {
-        return { address: t.contract, abi: BALANCE_OF, functionName: "balanceOf", args: [addr] };
-      }),
+    // Config-sourced entries have no trustworthy symbol/decimals, so read those from
+    // the token itself rather than assuming 18 decimals and mis-scaling the balance.
+    var meta = candidates.map(function (t) { return !!t.fromConfig; });
+    var calls = [];
+    candidates.forEach(function (t) {
+      calls.push({ address: t.contract, abi: BALANCE_OF, functionName: "balanceOf", args: [addr] });
+      if (t.fromConfig) {
+        calls.push({ address: t.contract, abi: TOKEN_META, functionName: "decimals" });
+        calls.push({ address: t.contract, abi: TOKEN_META, functionName: "symbol" });
+        calls.push({ address: t.contract, abi: TOKEN_META, functionName: "name" });
+      }
+    });
+    var raw = await client.multicall({ allowFailure: true, contracts: calls });
+    var results = [];
+    var ptr = 0;
+    candidates.forEach(function (t, idx) {
+      results.push(raw[ptr++]);
+      if (meta[idx]) {
+        var d = raw[ptr++], sy = raw[ptr++], nm = raw[ptr++];
+        if (d.status === "success") t.decimals = Number(d.result);
+        if (sy.status === "success") t.symbol = sy.result;
+        if (nm.status === "success") t.name = nm.result;
+      }
     });
     results.forEach(function (res, i) {
       var t = candidates[i];
-      if (res.status !== "success") { verified.push(t); return; } // fall back to index
+      if (res.status !== "success") { if (!t.fromConfig) verified.push(t); return; }
       var live = Number(formatUnits(res.result, t.decimals));
       if (live <= 0) return; // migrated away or spent; index was stale
       t.quantity = live;
@@ -133,7 +201,7 @@ export async function collectEvm(wallet, opts) {
     } catch (e) { warnings.push(key + " native balance failed: " + e.message); }
 
     try {
-      var toks = await discoverTokens(key, addr);
+      var toks = await discoverTokens(key, addr, (wallet.chainTokens || {})[key]);
       /* eslint-disable no-loop-func */
       toks.forEach(function (t) {
         var pk = c.llama + ":" + t.contract;

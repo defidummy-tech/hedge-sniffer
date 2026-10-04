@@ -6,6 +6,7 @@ import { collectHyperliquid } from "./collectors/hyperliquid.mjs";
 import { collectEvm, collectVeniceStaking, collectUnbondingStaking } from "./collectors/evm.mjs";
 import { collectSolana } from "./collectors/solana.mjs";
 import { collectRaydium } from "./collectors/raydium.mjs";
+import { collectKamino } from "./collectors/kamino.mjs";
 import { collectBitcoin } from "./collectors/bitcoin.mjs";
 import { collectEquities } from "./collectors/equities.mjs";
 
@@ -63,6 +64,8 @@ export async function collectAll(opts) {
       // Farm deposits live in program accounts, not token accounts, so they need
       // their own scan — staked RAY is invisible to a wallet balance read.
       if (w.scanRaydium) jobs.push({ name: w.id + ":raydium", run: function () { return collectRaydium(w, copts); } });
+      // Kamino obligations are program accounts, not tokens — another separate scan.
+      if (w.scanKamino) jobs.push({ name: w.id + ":kamino", run: function () { return collectKamino(w, copts); } });
     }
   });
   (wallets.protocols || []).forEach(function (p) {

@@ -28,6 +28,8 @@ Position types it picks up that a wallet-balance scan does not:
 | Raydium farm deposits | Staked RAY lives in a farm ledger account, not a token account |
 | Hyperliquid builder-dex perps | HIP-3 dexes need `clearinghouseState` **per dex name** |
 | Hyperliquid vault deposits | Reported only by `userVaultEquities` |
+| Kamino lending obligations | Program accounts, not tokens — and leveraged, so the borrow leg counts too |
+| BNB Chain RWA tokens | Needs an explicit token list; no keyless explorer API |
 
 ## Setup
 
@@ -111,6 +113,11 @@ Two deliberate non-obvious choices:
 - **Uniswap V3 LP** — a position NFT is held on Ethereum but is listed unvalued.
   Pricing it means reading the tick range and pool state.
 - **Solana NFTs** — listed unvalued. Floor prices need a marketplace API.
+- **BNB Chain token discovery is manual.** There is no keyless token-balance API for
+  BSC, so its token contracts are listed under `chainTokens.bsc` in `wallets.json` and
+  read with on-chain `balanceOf`. A wrong address is harmless — the balance reads 0 and
+  the row is dropped — but a token you buy later will not appear until it is added.
+  Set `ETHERSCAN_API_KEY` to auto-discover instead (Etherscan V2 covers BSC).
 - **Public Solana RPC rate-limits.** Set `SOLANA_RPC_URL` to a paid endpoint if
   collection starts failing.
 

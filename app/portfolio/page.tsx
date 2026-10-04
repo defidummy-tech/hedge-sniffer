@@ -21,7 +21,8 @@ type Snapshot = {
 var ACCENT = "#00e5ff";
 var KIND_COLOR: Record<string, string> = {
   staked: "#7c5cff", equity: "#00e5ff", spot: "#2fd97b",
-  perp: "#ffb020", lp: "#ff6ec7", unbonding: "#9aa5b8", claimable: "#ff5c5c",
+  perp: "#ffb020", lp: "#ff6ec7", unbonding: "#9aa5b8", claimable: "#36d6b5",
+  debt: "#ff5c5c",
 };
 
 function usd(n: number | null | undefined, dp?: number) {
@@ -104,26 +105,54 @@ export default function PortfolioPage() {
             </div>
           </section>
 
-          {/* Allocation by asset type */}
+          {/* Allocation by asset type. Liabilities (borrows) are negative, so the bar
+              is built from gross assets only and debt is shown alongside it — a
+              negative segment would otherwise render as a broken or inverted bar. */}
           <section style={{ marginBottom: 26 }}>
-            <div style={{ display: "flex", height: 11, borderRadius: 6, overflow: "hidden", marginBottom: 12 }}>
-              {Object.entries(snap.byKind).sort(function (a, b) { return b[1] - a[1]; }).map(function (e) {
-                return <div key={e[0]} title={e[0] + " " + usd(e[1])}
-                  style={{ width: (e[1] / snap.totalUsd * 100) + "%", background: KIND_COLOR[e[0]] || "#444" }} />;
-              })}
-            </div>
-            <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
-              {Object.entries(snap.byKind).sort(function (a, b) { return b[1] - a[1]; }).map(function (e) {
-                return (
-                  <div key={e[0]} style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5 }}>
-                    <span style={{ width: 9, height: 9, borderRadius: 2, background: KIND_COLOR[e[0]] || "#444" }} />
-                    <span style={{ color: "#c3cddd" }}>{e[0]}</span>
-                    <span style={{ fontFamily: "ui-monospace, monospace" }}>{usd(e[1], 0)}</span>
-                    <span style={{ color: "#5d6b82" }}>{(e[1] / snap.totalUsd * 100).toFixed(1)}%</span>
+            {(function () {
+              var kinds = Object.entries(snap.byKind).sort(function (a, b) { return b[1] - a[1]; });
+              var assets = kinds.filter(function (e) { return e[1] > 0; });
+              var debts = kinds.filter(function (e) { return e[1] < 0; });
+              var gross = assets.reduce(function (a, e) { return a + e[1]; }, 0) || 1;
+              return (
+                <>
+                  <div style={{ display: "flex", height: 11, borderRadius: 6, overflow: "hidden", marginBottom: 12 }}>
+                    {assets.map(function (e) {
+                      return <div key={e[0]} title={e[0] + " " + usd(e[1])}
+                        style={{ width: (e[1] / gross * 100) + "%", background: KIND_COLOR[e[0]] || "#444" }} />;
+                    })}
                   </div>
-                );
-              })}
-            </div>
+                  <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
+                    {assets.map(function (e) {
+                      return (
+                        <div key={e[0]} style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5 }}>
+                          <span style={{ width: 9, height: 9, borderRadius: 2, background: KIND_COLOR[e[0]] || "#444" }} />
+                          <span style={{ color: "#c3cddd" }}>{e[0]}</span>
+                          <span style={{ fontFamily: "ui-monospace, monospace" }}>{usd(e[1], 0)}</span>
+                          <span style={{ color: "#5d6b82" }}>{(e[1] / gross * 100).toFixed(1)}%</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {debts.length > 0 && (
+                    <div style={{ marginTop: 10, display: "flex", gap: 18, flexWrap: "wrap", fontSize: 12.5 }}>
+                      <span style={{ color: "#6d7a90" }}>
+                        gross assets <span style={{ fontFamily: "ui-monospace, monospace", color: "#c3cddd" }}>{usd(gross, 0)}</span>
+                      </span>
+                      {debts.map(function (e) {
+                        return (
+                          <span key={e[0]} style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                            <span style={{ width: 9, height: 9, borderRadius: 2, background: KIND_COLOR[e[0]] || "#ff5c5c" }} />
+                            <span style={{ color: "#ff8d8d" }}>less {e[0]}</span>
+                            <span style={{ fontFamily: "ui-monospace, monospace", color: "#ff8d8d" }}>{usd(Math.abs(e[1]), 0)}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </section>
 
           {/* Things that need the user's eyes */}
