@@ -1,0 +1,110 @@
+# Unified portfolio tracker
+
+One view across on-chain wallets, Hyperliquid, protocol staking, and broker equities.
+
+```bash
+node scripts/portfolio.mjs          # summary + holdings
+node scripts/portfolio.mjs --all    # also show dust / unpriced / quarantined
+node scripts/portfolio.mjs --json   # machine-readable
+```
+
+Or the dashboard at `/portfolio` (`npm run dev`).
+
+## Why this exists
+
+Generic trackers miss staked positions. This one treats `staked`, `unbonding`, `lp` and
+`perp` as first-class kinds rather than flattening everything into "tokens you hold".
+Position types it picks up that a wallet-balance scan does not:
+
+| Position type | Why a generic tracker misses it |
+|---|---|
+| Protocol staking (e.g. Venice.ai VVV) | Locked in a staking contract — invisible as a wallet balance |
+| Hyperliquid validator delegations | Needs a separate `delegations` API call |
+| `stkAAVE` | Looks like a plain ERC-20; is actually staked AAVE on a 20-day cooldown |
+| `stkATOM` | Liquid-staked Cosmos, held on Ethereum |
+| `mSOL`, `jitoSOL`, `bSOL` | Liquid-staked SOL |
+| `wNXM` | Wrapped Nexus Mutual stake |
+| Solana native stake accounts | Not token accounts at all — a separate program scan |
+
+## Setup
+
+**This repo is public.** Your real addresses and share counts live in gitignored
+files; only redacted `.example.json` templates are committed. On a fresh clone:
+
+```bash
+cd portfolio/config
+cp wallets.example.json   wallets.json
+cp equities.example.json  equities.json
+cp overrides.example.json overrides.json
+```
+
+Then fill them in. Never rename a real config to `*.example.json` — that commits it.
+
+## Configuration
+
+Everything lives in `portfolio/config/` (all three are gitignored):
+
+- **`wallets.json`** — addresses to scan, and protocol staking contracts to read.
+- **`equities.json`** — broker holdings. **Quantities are manual**; prices are live.
+  After a trade, update `qty`. Nothing else needs touching.
+- **`overrides.json`** — `dustUsd` threshold, plus `denylist` / `allowlist` of
+  contract addresses or mints.
+
+### Adding a wallet
+
+```json
+{ "id": "evm-cold", "label": "Cold wallet", "address": "0x…",
+  "kind": "evm", "chains": ["ethereum", "base", "arbitrum"] }
+```
+
+`kind` is one of `evm`, `solana`, `bitcoin`, `hyperliquid`.
+
+### Adding a staked asset the tracker doesn't know
+
+Staking derivatives that sit in a wallet as ordinary tokens are listed in
+`portfolio/lib/staked-assets.mjs`, keyed by lowercased contract address or mint.
+Add an entry and it gets reclassified from `spot` to `staked` automatically.
+
+## How numbers are kept honest
+
+The headline total counts **only** positions in the `ok` bucket. Everything else is
+subtotalled separately and shown in its own tab, never silently folded in or dropped:
+
+- **`dust`** — real but below `dustUsd`.
+- **`unpriced`** — no price source would quote it. Mostly dead tokens and spam.
+- **`spam`** — unsolicited airdrops that imitate real tokens. Several in these wallets
+  spell their ticker with Cyrillic lookalikes and carry a "claim" URL.
+  **Do not interact with them** — approving one is how wallets get drained.
+- **`unverified`** — the tracker can read a number but can't confirm what it means.
+
+Every row carries its `priceSource`, so any figure can be traced to whoever quoted it.
+A collector that fails is reported as *failed*, never as zero — a silent zero is how a
+tracker ends up quietly disagreeing with the exchange.
+
+Two deliberate non-obvious choices:
+
+- **Perps are valued at margin + unrealized PnL, not notional.** Counting notional
+  would wildly overstate the portfolio.
+- **Venice staking rewards are not valued.** `getStakeInfo` reports a reward figure,
+  but Venice pays staking yield as VCU inference credits rather than VVV. Pricing that
+  figure at the VVV market rate would add a large amount of unsellable, fictional value,
+  so it is surfaced unvalued. Confirm the unit on venice.ai before trusting it.
+
+## Known gaps
+
+- **Raydium** — the collector checks CLMM position NFTs (via the position PDA) and farm
+  ledger accounts. If you stake Raydium from a wallet that isn't configured, add it.
+- **Uniswap V3 LP** — a position NFT is held on Ethereum but is listed unvalued.
+  Pricing it means reading the tick range and pool state.
+- **Solana NFTs** — listed unvalued. Floor prices need a marketplace API.
+- **Public Solana RPC rate-limits.** Set `SOLANA_RPC_URL` to a paid endpoint if
+  collection starts failing.
+
+## Price sources
+
+| Asset class | Source | Key needed |
+|---|---|---|
+| Equities, FX | Yahoo Finance chart endpoint | no |
+| EVM + Solana tokens | DefiLlama | no |
+| Hyperliquid | Hyperliquid info API | no |
+| Bitcoin | Blockstream + DefiLlama | no |

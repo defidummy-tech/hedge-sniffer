@@ -1,0 +1,47 @@
+{
+  "_comment": "Copy to wallets.json and fill in your own addresses. wallets.json is gitignored - this repo is public, so never commit real addresses.",
+  "wallets": [
+    {
+      "id": "evm-main",
+      "label": "Main EVM wallet",
+      "address": "0xYOUR_EVM_ADDRESS",
+      "kind": "evm",
+      "chains": [
+        "ethereum",
+        "base",
+        "arbitrum",
+        "hyperevm"
+      ]
+    },
+    {
+      "id": "hl-main",
+      "label": "Hyperliquid",
+      "address": "0xYOUR_EVM_ADDRESS",
+      "kind": "hyperliquid"
+    },
+    {
+      "id": "btc-main",
+      "label": "Bitcoin",
+      "address": "bc1YOUR_BTC_ADDRESS",
+      "kind": "bitcoin"
+    },
+    {
+      "id": "sol-main",
+      "label": "Solana",
+      "address": "YOUR_SOLANA_ADDRESS",
+      "kind": "solana"
+    }
+  ],
+  "protocols": [
+    {
+      "id": "venice-staking",
+      "label": "Venice.ai VVV staking",
+      "kind": "evm-staking-contract",
+      "chain": "base",
+      "contract": "0xfF9Ddab714Aaf37D61d7837eC98dA4ec53f97202",
+      "stakedToken": "0xacfE6019Ed1A7Dc6f7B508C02d1b04ec88cC21bf",
+      "stakedTokenSymbol": "VVV",
+      "wallet": "evm-main"
+    }
+  ]
+}

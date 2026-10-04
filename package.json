@@ -8,12 +8,14 @@
     "start": "next start"
   },
   "dependencies": {
+    "@solana/web3.js": "^1.99.0",
     "hyperliquid": "^1.7.7",
     "next": "^14.2.0",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "recharts": "^2.12.0",
-    "twitter-api-v2": "^1.17.0"
+    "twitter-api-v2": "^1.17.0",
+    "viem": "^2.57.2"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

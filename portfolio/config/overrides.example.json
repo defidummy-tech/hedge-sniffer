@@ -1,0 +1,6 @@
+{
+  "_comment": "Manual corrections layered on top of automatic collection. dustUsd hides tiny balances into a 'dust' bucket (still counted in a separate subtotal, never silently dropped). allowlist rescues real tokens that the spam heuristics flag by mistake - a legitimate project whose token name contains its own URL is the usual case.",
+  "dustUsd": 1,
+  "denylist": [],
+  "allowlist": []
+}

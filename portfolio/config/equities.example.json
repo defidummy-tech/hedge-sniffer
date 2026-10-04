@@ -1,0 +1,29 @@
+{
+  "_comment": "Copy to equities.json and fill in your own holdings. equities.json is gitignored - this repo is public. Quantities are manual; prices are fetched live from Yahoo using the 'yahoo' symbol.",
+  "accounts": [
+    {
+      "id": "broker-1",
+      "label": "My broker",
+      "baseCurrency": "USD",
+      "seenAt": "2026-01-01",
+      "holdings": [
+        {
+          "symbol": "NVDA",
+          "yahoo": "NVDA",
+          "name": "NVIDIA Corp",
+          "qty": 10,
+          "seenPrice": 233.95,
+          "seenCcy": "USD"
+        },
+        {
+          "symbol": "ABBN",
+          "yahoo": "ABBN.SW",
+          "name": "ABB Ltd",
+          "qty": 50,
+          "seenPrice": 81.9,
+          "seenCcy": "CHF"
+        }
+      ]
+    }
+  ]
+}

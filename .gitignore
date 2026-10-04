@@ -6,3 +6,10 @@ out
 .DS_Store
 *.txt
 .claude/
+
+# Personal portfolio data — this repo is PUBLIC.
+# Real addresses and holdings stay local; only *.example.json is committed.
+portfolio/config/wallets.json
+portfolio/config/equities.json
+portfolio/config/overrides.json
+portfolio/snapshots/
