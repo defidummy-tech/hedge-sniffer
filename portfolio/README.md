@@ -8,7 +8,38 @@ node scripts/portfolio.mjs --all    # also show dust / unpriced / quarantined
 node scripts/portfolio.mjs --json   # machine-readable
 ```
 
-Or the dashboard at `/portfolio` (`npm run dev`).
+Or the dashboard at `/portfolio` (`npm run dev`), which adds the analysis layer:
+a value chart, 24h moves, exposure breakdowns and concentration measures.
+
+## Reading the dashboard
+
+**Portfolio value** has two lines, and they mean different things:
+
+- **Reconstructed** (green) — today's quantities valued at each past day's real
+  prices. It answers *"what would what I hold now have been worth then"*. It is **not
+  your performance**: it cannot know what you actually held, so trades, deposits and
+  withdrawals are invisible, and a position opened yesterday is projected backwards as
+  if you had always had it.
+- **Recorded** (amber) — actual measured totals, one per day, written from the first
+  run onwards. This one does include the effect of trades. It needs two days before it
+  can draw a line.
+
+The header says what share of value the chart covers; anything with no usable price
+history is excluded and named under Sources.
+
+**What you own** groups by economic exposure rather than by location — tokenised NVIDIA
+on BNB Chain is semiconductor risk, not "crypto" risk, and a perp on silver is a
+commodity position. Grouping by wallet would hide that.
+
+**Underlying** is the view worth checking first. The same bet often sits in several
+places — a broker holding, a tokenised version and a perp — and only looks diversified
+until they are added together.
+
+**Effective holdings** is 1/HHI: the number of equally-sized positions the portfolio is
+equivalent to. Lower than the position count means concentration.
+
+**Perp leverage** is notional over margin. The table shows distance to liquidation per
+position, coloured once it gets close.
 
 ## Why this exists
 

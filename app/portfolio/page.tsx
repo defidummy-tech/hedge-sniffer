@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import {
+  Card, Stat, Bars, Composition, ValueChart, Segmented,
+  SERIES, MAG, GOOD, BAD, INK, INK2, INK3, SURFACE, LINE,
+  usd, compact, pct, qty,
+} from "./viz";
 
 type Position = {
   id: string; source: string; venue: string; kind: string;
@@ -8,272 +13,437 @@ type Position = {
   quantity: number; price: number | null; usdValue: number | null;
   bucket: string; flags: string[]; priceSource: string | null;
   meta: Record<string, any>;
+  assetClass: string; liquidity: string; sector: string; region: string; underlying: string;
+  change24hPct: number | null; change24hUsd: number | null;
 };
 type Snapshot = {
   generatedAt: string; totalUsd: number;
   subtotals: Record<string, number>;
   byKind: Record<string, number>; byVenue: Record<string, number>;
+  byAssetClass: Record<string, number>; byLiquidity: Record<string, number>;
+  bySector: Record<string, number>; byRegion: Record<string, number>;
+  byUnderlying: Record<string, number>;
+  concentration: { hhi: number; effectiveHoldings: number; top1Pct: number; top5Pct: number };
+  change24hUsd?: number; change24hPct?: number; change24hCoveragePct?: number;
+  history?: { basis: string; note: string; days: number; series: { t: number; value: number }[];
+              coverage: { trackedUsd: number; untrackedUsd: number; pct: number; untrackedPositions: any[] } } | null;
+  measured?: { points: { t: number; value: number; date: string }[]; firstDate: string | null; days: number };
   positions: Position[]; warnings: string[];
   sources: { name: string; ok: boolean; count: number; partial?: boolean; error?: string }[];
   error?: string;
 };
 
-var ACCENT = "#00e5ff";
-var KIND_COLOR: Record<string, string> = {
-  staked: "#7c5cff", equity: "#00e5ff", spot: "#2fd97b",
-  perp: "#ffb020", lp: "#ff6ec7", unbonding: "#9aa5b8", claimable: "#36d6b5",
-  debt: "#ff5c5c",
-};
-
-function usd(n: number | null | undefined, dp?: number) {
-  if (n == null) return "—";
-  return "$" + n.toLocaleString("en-US", {
-    minimumFractionDigits: dp ?? (Math.abs(n) >= 1000 ? 0 : 2),
-    maximumFractionDigits: dp ?? (Math.abs(n) >= 1000 ? 0 : 2),
-  });
-}
-function qty(n: number) {
-  var a = Math.abs(n);
-  if (a >= 1e6) return n.toLocaleString("en-US", { maximumFractionDigits: 0 });
-  if (a >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
-  return n.toPrecision(4);
+function entries(o: Record<string, number> | undefined) {
+  return Object.entries(o || {}).map(function (e) { return { label: e[0], value: e[1] }; })
+    .sort(function (a, b) { return Math.abs(b.value) - Math.abs(a.value); });
 }
 
 export default function PortfolioPage() {
   var [snap, setSnap] = useState<Snapshot | null>(null);
   var [err, setErr] = useState<string | null>(null);
   var [loading, setLoading] = useState(true);
-  var [showBucket, setShowBucket] = useState<string>("ok");
+  var [bucket, setBucket] = useState("ok");
+  var [sortKey, setSortKey] = useState("usdValue");
+  var [groupMode, setGroupMode] = useState("none");
+  var [breakdown, setBreakdown] = useState("underlying");
 
   function load(refresh?: boolean) {
     setLoading(true); setErr(null);
     fetch("/api/portfolio" + (refresh ? "?refresh=1" : ""))
       .then(function (r) { return r.json(); })
-      .then(function (j) {
-        if (j.error) { setErr(j.error); setSnap(null); }
-        else setSnap(j);
-      })
+      .then(function (j) { if (j.error) { setErr(j.error); setSnap(null); } else setSnap(j); })
       .catch(function (e) { setErr(String(e.message || e)); })
       .finally(function () { setLoading(false); });
   }
   useEffect(function () { load(); }, []);
 
   var buckets = useMemo(function () {
-    if (!snap) return {} as Record<string, Position[]>;
     var g: Record<string, Position[]> = {};
-    snap.positions.forEach(function (p) { (g[p.bucket] = g[p.bucket] || []).push(p); });
+    (snap ? snap.positions : []).forEach(function (p) { (g[p.bucket] = g[p.bucket] || []).push(p); });
     return g;
   }, [snap]);
 
-  var rows = (buckets[showBucket] || []);
+  var rows = useMemo(function () {
+    var r = (buckets[bucket] || []).slice();
+    r.sort(function (a, b) {
+      if (sortKey === "change") return (b.change24hPct || -999) - (a.change24hPct || -999);
+      if (sortKey === "symbol") return a.symbol.localeCompare(b.symbol);
+      if (sortKey === "venue") return a.venue.localeCompare(b.venue);
+      return Math.abs(b.usdValue || 0) - Math.abs(a.usdValue || 0);
+    });
+    return r;
+  }, [buckets, bucket, sortKey]);
+
+  var grouped = useMemo(function () {
+    if (groupMode === "none") return [{ key: "", rows: rows }];
+    var g: Record<string, Position[]> = {};
+    rows.forEach(function (p) {
+      var k = groupMode === "venue" ? p.venue : groupMode === "class" ? p.assetClass : p.liquidity;
+      (g[k] = g[k] || []).push(p);
+    });
+    return Object.entries(g).map(function (e) { return { key: e[0], rows: e[1] }; })
+      .sort(function (a, b) {
+        var av = a.rows.reduce(function (s, p) { return s + Math.abs(p.usdValue || 0); }, 0);
+        var bv = b.rows.reduce(function (s, p) { return s + Math.abs(p.usdValue || 0); }, 0);
+        return bv - av;
+      });
+  }, [rows, groupMode]);
+
+  var perps = useMemo(function () {
+    return (snap ? snap.positions : []).filter(function (p) { return p.kind === "perp"; })
+      .sort(function (a, b) { return (b.meta.notionalUsd || 0) - (a.meta.notionalUsd || 0); });
+  }, [snap]);
+
+  var attention = useMemo(function () {
+    return (snap ? snap.positions : []).filter(function (p) {
+      return p.bucket === "unverified" || p.flags.some(function (f) { return /^REVIEW/.test(f); });
+    });
+  }, [snap]);
+
+  var totals = useMemo(function () {
+    if (!snap) return null;
+    var ok = snap.positions.filter(function (p) { return p.bucket === "ok" && p.usdValue != null; });
+    var gross = ok.filter(function (p) { return (p.usdValue as number) > 0; }).reduce(function (a, b) { return a + (b.usdValue as number); }, 0);
+    var debt = ok.filter(function (p) { return (p.usdValue as number) < 0; }).reduce(function (a, b) { return a + (b.usdValue as number); }, 0);
+    var notional = perps.reduce(function (a, b) { return a + (b.meta.notionalUsd || 0); }, 0);
+    var liquid = (snap.byLiquidity || {})["Liquid"] || 0;
+    var h = snap.history;
+    var hist = h && h.series.length > 1
+      ? (h.series[h.series.length - 1].value / h.series[0].value - 1) * 100 : null;
+    return { gross: gross, debt: debt, notional: notional, liquid: liquid, hist: hist };
+  }, [snap, perps]);
+
+  var BG = "#06090f";
 
   return (
-    <main style={{ padding: "28px 20px 60px", maxWidth: 1180, margin: "0 auto" }}>
-      <header style={{ display: "flex", alignItems: "baseline", gap: 16, flexWrap: "wrap", marginBottom: 22 }}>
-        <h1 style={{ fontSize: 21, letterSpacing: 0.5, fontWeight: 650 }}>Unified Portfolio</h1>
-        <span style={{ color: "#5d6b82", fontSize: 12, fontFamily: "ui-monospace, monospace" }}>
+    <main style={{ padding: "22px 18px 70px", maxWidth: 1480, margin: "0 auto", background: BG, color: INK }}>
+      <header style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", marginBottom: 20 }}>
+        <h1 style={{ fontSize: 19, fontWeight: 650, letterSpacing: .2 }}>Portfolio</h1>
+        <span style={{ color: INK3, fontSize: 11.5, fontFamily: "ui-monospace, monospace" }}>
           {snap ? new Date(snap.generatedAt).toLocaleString() : "—"}
         </span>
-        <button
-          onClick={function () { load(true); }}
-          disabled={loading}
-          style={{
-            marginLeft: "auto", background: "transparent", color: ACCENT,
-            border: "1px solid rgba(0,229,255,.35)", borderRadius: 7,
-            padding: "7px 15px", fontSize: 12.5, cursor: loading ? "wait" : "pointer",
-            opacity: loading ? 0.5 : 1,
-          }}>
-          {loading ? "Collecting…" : "Refresh"}
-        </button>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
+          {snap && (
+            <span style={{ fontSize: 11, color: INK3 }}>
+              {snap.sources.filter(function (s) { return s.ok; }).length}/{snap.sources.length} sources
+            </span>
+          )}
+          <button onClick={function () { load(true); }} disabled={loading}
+            style={{
+              background: "transparent", color: loading ? INK3 : "#00e5ff",
+              border: "1px solid " + (loading ? LINE : "rgba(0,229,255,.35)"),
+              borderRadius: 8, padding: "7px 15px", fontSize: 12, cursor: loading ? "wait" : "pointer",
+            }}>
+            {loading ? "Collecting…" : "Refresh"}
+          </button>
+        </div>
       </header>
 
       {err && (
-        <div style={{ background: "rgba(255,92,92,.1)", border: "1px solid rgba(255,92,92,.4)", borderRadius: 9, padding: 16, color: "#ff8d8d", fontSize: 13.5 }}>
+        <div style={{ background: "rgba(230,103,103,.1)", border: "1px solid rgba(230,103,103,.4)", borderRadius: 11, padding: 16, color: "#ff9b9b", fontSize: 13 }}>
           Collection failed: {err}
         </div>
       )}
-      {loading && !snap && <p style={{ color: "#5d6b82", fontSize: 13.5 }}>Reading wallets, contracts and price feeds…</p>}
+      {loading && !snap && <p style={{ color: INK3, fontSize: 13 }}>Reading wallets, contracts, lending protocols and price feeds…</p>}
 
-      {snap && (
+      {snap && totals && (
         <>
-          <section style={{ marginBottom: 26 }}>
-            <div style={{ fontSize: 11.5, color: "#5d6b82", textTransform: "uppercase", letterSpacing: 1.1, marginBottom: 6 }}>
-              Net worth · priced &amp; verified
-            </div>
-            <div style={{ fontSize: 42, fontWeight: 680, letterSpacing: -0.8, fontFamily: "ui-monospace, monospace" }}>
-              {usd(snap.totalUsd, 0)}
-            </div>
-          </section>
+          {/* ── Hero + value chart ───────────────────────────────────── */}
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(260px,1fr) minmax(420px,2.3fr)", gap: 14, marginBottom: 14, alignItems: "stretch" }}>
+            <Card pad={20}>
+              <div style={{ fontSize: 10.5, color: INK3, textTransform: "uppercase", letterSpacing: 1, marginBottom: 7 }}>Net worth</div>
+              <div style={{ fontSize: 38, fontWeight: 680, letterSpacing: -1, fontFamily: "ui-monospace, monospace", lineHeight: 1 }}>
+                {usd(snap.totalUsd, 0)}
+              </div>
+              {snap.change24hUsd != null && (
+                <div style={{ marginTop: 10, fontSize: 13.5, color: snap.change24hUsd >= 0 ? GOOD : BAD, fontFamily: "ui-monospace, monospace" }}>
+                  {snap.change24hUsd >= 0 ? "▲" : "▼"} {usd(Math.abs(snap.change24hUsd), 0)} ({pct(snap.change24hPct)}) <span style={{ color: INK3 }}>24h</span>
+                </div>
+              )}
+              <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid " + LINE, display: "grid", gap: 8, fontSize: 12 }}>
+                <div style={{ display: "flex" }}><span style={{ color: INK2 }}>Gross assets</span>
+                  <span style={{ marginLeft: "auto", fontFamily: "ui-monospace, monospace" }}>{usd(totals.gross, 0)}</span></div>
+                {totals.debt < 0 && (
+                  <div style={{ display: "flex" }}><span style={{ color: INK2 }}>Borrowed</span>
+                    <span style={{ marginLeft: "auto", fontFamily: "ui-monospace, monospace", color: BAD }}>{usd(totals.debt, 0)}</span></div>
+                )}
+                <div style={{ display: "flex" }}><span style={{ color: INK2 }}>Perp notional</span>
+                  <span style={{ marginLeft: "auto", fontFamily: "ui-monospace, monospace" }}>{usd(totals.notional, 0)}</span></div>
+                <div style={{ display: "flex" }}><span style={{ color: INK2 }}>Positions</span>
+                  <span style={{ marginLeft: "auto", fontFamily: "ui-monospace, monospace" }}>{(buckets.ok || []).length}</span></div>
+              </div>
+            </Card>
 
-          {/* Allocation by asset type. Liabilities (borrows) are negative, so the bar
-              is built from gross assets only and debt is shown alongside it — a
-              negative segment would otherwise render as a broken or inverted bar. */}
-          <section style={{ marginBottom: 26 }}>
-            {(function () {
-              var kinds = Object.entries(snap.byKind).sort(function (a, b) { return b[1] - a[1]; });
-              var assets = kinds.filter(function (e) { return e[1] > 0; });
-              var debts = kinds.filter(function (e) { return e[1] < 0; });
-              var gross = assets.reduce(function (a, e) { return a + e[1]; }, 0) || 1;
-              return (
-                <>
-                  <div style={{ display: "flex", height: 11, borderRadius: 6, overflow: "hidden", marginBottom: 12 }}>
-                    {assets.map(function (e) {
-                      return <div key={e[0]} title={e[0] + " " + usd(e[1])}
-                        style={{ width: (e[1] / gross * 100) + "%", background: KIND_COLOR[e[0]] || "#444" }} />;
-                    })}
-                  </div>
-                  <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
-                    {assets.map(function (e) {
+            <Card
+              title="Portfolio value"
+              subtitle={snap.history ? snap.history.note : undefined}
+              right={snap.history ? <span style={{ fontSize: 11, color: INK3 }}>
+                {snap.history.coverage.pct.toFixed(0)}% of value tracked
+              </span> : null}>
+              {snap.history
+                ? <ValueChart series={snap.history.series}
+                    measured={snap.measured && snap.measured.points.length > 1 ? snap.measured.points : undefined} />
+                : <div style={{ color: INK3, fontSize: 12.5, padding: "50px 0", textAlign: "center" }}>History unavailable.</div>}
+              {snap.measured && snap.measured.days > 0 && (
+                <div style={{ marginTop: 10, fontSize: 11, color: INK3, display: "flex", gap: 16, flexWrap: "wrap" }}>
+                  <span><span style={{ display: "inline-block", width: 9, height: 2, background: GOOD, verticalAlign: "middle", marginRight: 6 }} />reconstructed from price history</span>
+                  {snap.measured.days > 1 && <span><span style={{ display: "inline-block", width: 9, height: 2, background: SERIES[3], verticalAlign: "middle", marginRight: 6 }} />actually recorded ({snap.measured.days} days)</span>}
+                  {snap.measured.days <= 1 && <span>Recording started today — the measured line appears once there are two days.</span>}
+                </div>
+              )}
+            </Card>
+          </div>
+
+          {/* ── Metric tiles ─────────────────────────────────────────── */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(152px,1fr))", gap: 12, marginBottom: 14 }}>
+            <Stat label={(snap.history ? snap.history.days : 90) + "-day change"}
+              value={totals.hist == null ? "—" : pct(totals.hist, 1)}
+              tone={totals.hist == null ? "flat" : totals.hist >= 0 ? "good" : "bad"}
+              sub="constant holdings" hint="What today's positions would have been worth then" />
+            <Stat label="Liquid now" value={usd(totals.liquid, 0)}
+              sub={(totals.liquid / snap.totalUsd * 100).toFixed(0) + "% of net worth"}
+              hint="Excludes staked, locked, LP and margin" />
+            <Stat label="Effective holdings" value={snap.concentration.effectiveHoldings.toFixed(1)}
+              sub={"HHI " + snap.concentration.hhi.toFixed(3)}
+              hint="1/HHI — how many equally-sized positions this is equivalent to" />
+            <Stat label="Largest position" value={snap.concentration.top1Pct.toFixed(1) + "%"}
+              sub={"top 5 = " + snap.concentration.top5Pct.toFixed(0) + "%"} />
+            <Stat label="Perp leverage" value={totals.notional ? (totals.notional / (snap.byKind.perp || 1)).toFixed(2) + "×" : "—"}
+              sub={compact(totals.notional) + " notional"} hint="Notional divided by margin + unrealised PnL" />
+            <Stat label="Borrowed" value={usd(Math.abs(totals.debt), 0)}
+              tone={totals.debt < 0 ? "bad" : "flat"}
+              sub={totals.debt < 0 ? (Math.abs(totals.debt) / totals.gross * 100).toFixed(1) + "% of gross" : "none"} />
+          </div>
+
+          {/* ── Composition + breakdowns ─────────────────────────────── */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(390px,1fr))", gap: 14, marginBottom: 14, alignItems: "start" }}>
+            <Card title="What you own" subtitle="By economic exposure, not by where it is held — tokenised equity counts as equity.">
+              <Composition data={entries(snap.byAssetClass).filter(function (d) { return d.value > 0; })} />
+            </Card>
+
+            <Card title="Exposure breakdown"
+              right={<Segmented value={breakdown} onChange={setBreakdown} options={[
+                { k: "underlying", label: "Underlying" }, { k: "venue", label: "Venue" },
+                { k: "sector", label: "Sector" }, { k: "liquidity", label: "Liquidity" },
+              ]} />}
+              subtitle={breakdown === "underlying"
+                ? "The same bet can sit in three places at once — a broker, a token and a perp. Grouped here, it reads as one."
+                : undefined}>
+              <Bars limit={11} data={entries(
+                breakdown === "underlying" ? snap.byUnderlying :
+                breakdown === "venue" ? snap.byVenue :
+                breakdown === "sector" ? snap.bySector : snap.byLiquidity
+              )} />
+            </Card>
+          </div>
+
+          {/* ── Perps ────────────────────────────────────────────────── */}
+          {perps.length > 0 && (
+            <Card title="Open perpetuals"
+              subtitle="Value is margin + unrealised PnL. Notional is the exposure that moves with price — it is far larger, and it is what liquidation is measured against."
+              pad={18}>
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 760 }}>
+                  <thead>
+                    <tr style={{ color: INK3, fontSize: 10.5, textTransform: "uppercase", letterSpacing: .7 }}>
+                      <th style={{ textAlign: "left", padding: "0 10px 9px 0" }}>Market</th>
+                      <th style={{ textAlign: "left", padding: "0 10px 9px" }}>Side</th>
+                      <th style={{ textAlign: "right", padding: "0 10px 9px" }}>Size</th>
+                      <th style={{ textAlign: "right", padding: "0 10px 9px" }}>Entry</th>
+                      <th style={{ textAlign: "right", padding: "0 10px 9px" }}>Mark</th>
+                      <th style={{ textAlign: "right", padding: "0 10px 9px" }}>Notional</th>
+                      <th style={{ textAlign: "right", padding: "0 10px 9px" }}>Unreal. PnL</th>
+                      <th style={{ textAlign: "right", padding: "0 10px 9px" }}>Liq. price</th>
+                      <th style={{ textAlign: "right", padding: "0 0 9px 10px" }}>To liq.</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {perps.map(function (p) {
+                      var m = p.meta;
+                      var liq = m.liquidationPx;
+                      var toLiq = liq && p.price ? Math.abs(p.price - liq) / p.price * 100 : null;
+                      var pnl = m.unrealizedPnl || 0;
                       return (
-                        <div key={e[0]} style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5 }}>
-                          <span style={{ width: 9, height: 9, borderRadius: 2, background: KIND_COLOR[e[0]] || "#444" }} />
-                          <span style={{ color: "#c3cddd" }}>{e[0]}</span>
-                          <span style={{ fontFamily: "ui-monospace, monospace" }}>{usd(e[1], 0)}</span>
-                          <span style={{ color: "#5d6b82" }}>{(e[1] / gross * 100).toFixed(1)}%</span>
-                        </div>
+                        <tr key={p.id} style={{ borderTop: "1px solid " + LINE }}>
+                          <td style={{ padding: "9px 10px 9px 0" }}>
+                            <span style={{ fontWeight: 600 }}>{p.symbol}</span>
+                            <span style={{ color: INK3, fontSize: 10.5, marginLeft: 7 }}>{m.dex}</span>
+                          </td>
+                          <td style={{ padding: "9px 10px" }}>
+                            <span style={{ color: m.side === "long" ? GOOD : BAD, fontSize: 11.5 }}>
+                              {m.side} {m.leverage}×
+                            </span>
+                          </td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace" }}>{qty(p.quantity)}</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: INK2 }}>{usd(m.entryPx)}</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: INK2 }}>{usd(p.price)}</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace" }}>{usd(m.notionalUsd, 0)}</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: pnl >= 0 ? GOOD : BAD }}>
+                            {usd(pnl, 0)}
+                          </td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: INK2 }}>{liq ? usd(liq) : "—"}</td>
+                          <td style={{ padding: "9px 0 9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: toLiq == null ? INK3 : toLiq < 15 ? BAD : toLiq < 30 ? SERIES[3] : INK2 }}>
+                            {toLiq == null ? "—" : toLiq.toFixed(0) + "%"}
+                          </td>
+                        </tr>
                       );
                     })}
-                  </div>
-                  {debts.length > 0 && (
-                    <div style={{ marginTop: 10, display: "flex", gap: 18, flexWrap: "wrap", fontSize: 12.5 }}>
-                      <span style={{ color: "#6d7a90" }}>
-                        gross assets <span style={{ fontFamily: "ui-monospace, monospace", color: "#c3cddd" }}>{usd(gross, 0)}</span>
-                      </span>
-                      {debts.map(function (e) {
-                        return (
-                          <span key={e[0]} style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                            <span style={{ width: 9, height: 9, borderRadius: 2, background: KIND_COLOR[e[0]] || "#ff5c5c" }} />
-                            <span style={{ color: "#ff8d8d" }}>less {e[0]}</span>
-                            <span style={{ fontFamily: "ui-monospace, monospace", color: "#ff8d8d" }}>{usd(Math.abs(e[1]), 0)}</span>
-                          </span>
-                        );
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+
+          {/* ── Attention ────────────────────────────────────────────── */}
+          {attention.length > 0 && (
+            <div style={{ marginTop: 14 }}>
+              <Card title="Needs your eyes"
+                subtitle="Excluded from the total, or priced against an instrument worth confirming.">
+                {attention.map(function (p) {
+                  return (
+                    <div key={p.id} style={{ marginBottom: 11, paddingBottom: 11, borderBottom: "1px solid " + LINE }}>
+                      <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 13 }}>
+                        {qty(p.quantity)} {p.symbol}
+                        <span style={{ color: INK3, fontWeight: 400 }}> · {p.venue}</span>
+                        {p.bucket === "unverified" && <span style={{ color: BAD, fontSize: 11, marginLeft: 9 }}>not counted</span>}
+                      </div>
+                      {p.flags.map(function (f, i) {
+                        return <div key={i} style={{ color: INK2, fontSize: 11.5, marginTop: 3, lineHeight: 1.5 }}>— {f}</div>;
                       })}
                     </div>
-                  )}
-                </>
-              );
-            })()}
-          </section>
-
-          {/* Things that need the user's eyes */}
-          {(buckets.unverified || []).length > 0 && (
-            <section style={{ marginBottom: 26, background: "rgba(255,92,92,.07)", border: "1px solid rgba(255,92,92,.3)", borderRadius: 10, padding: 16 }}>
-              <div style={{ fontSize: 12.5, color: "#ff8d8d", fontWeight: 620, marginBottom: 10 }}>
-                Excluded from the total — needs your confirmation
-              </div>
-              {(buckets.unverified || []).map(function (p) {
-                return (
-                  <div key={p.id} style={{ marginBottom: 10 }}>
-                    <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 13.5 }}>
-                      {qty(p.quantity)} {p.symbol} <span style={{ color: "#5d6b82" }}>· {p.venue}</span>
-                    </div>
-                    {p.flags.map(function (f, i) {
-                      return <div key={i} style={{ color: "#9aa5b8", fontSize: 12, marginTop: 2 }}>— {f}</div>;
-                    })}
-                  </div>
-                );
-              })}
-            </section>
-          )}
-
-          {/* Bucket tabs */}
-          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 14 }}>
-            {[
-              { k: "ok", label: "Holdings" },
-              { k: "dust", label: "Dust" },
-              { k: "unpriced", label: "Unpriced" },
-              { k: "spam", label: "Quarantined" },
-            ].map(function (t) {
-              var n = (buckets[t.k] || []).length;
-              var on = showBucket === t.k;
-              return (
-                <button key={t.k} onClick={function () { setShowBucket(t.k); }}
-                  style={{
-                    background: on ? "rgba(0,229,255,.12)" : "transparent",
-                    color: on ? ACCENT : "#7d8aa0",
-                    border: "1px solid " + (on ? "rgba(0,229,255,.4)" : "rgba(255,255,255,.1)"),
-                    borderRadius: 7, padding: "6px 13px", fontSize: 12.5, cursor: "pointer",
-                  }}>
-                  {t.label} <span style={{ opacity: 0.65 }}>{n}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {showBucket === "spam" && (
-            <p style={{ color: "#9aa5b8", fontSize: 12.5, marginBottom: 12, lineHeight: 1.55 }}>
-              Unsolicited airdrops that imitate real tokens — several spell their ticker with
-              Cyrillic lookalikes and carry a &ldquo;claim&rdquo; URL. Do not interact with
-              these; approving one is how wallets get drained. They are never counted.
-            </p>
-          )}
-
-          {/* Positions table */}
-          <div style={{ border: "1px solid rgba(255,255,255,.08)", borderRadius: 10, overflow: "hidden" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-              <thead>
-                <tr style={{ background: "rgba(255,255,255,.03)", color: "#6d7a90", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.7 }}>
-                  <th style={{ textAlign: "left", padding: "9px 13px" }}>Asset</th>
-                  <th style={{ textAlign: "left", padding: "9px 8px" }}>Type</th>
-                  <th style={{ textAlign: "right", padding: "9px 8px" }}>Quantity</th>
-                  <th style={{ textAlign: "right", padding: "9px 8px" }}>Price</th>
-                  <th style={{ textAlign: "right", padding: "9px 8px" }}>Value</th>
-                  <th style={{ textAlign: "left", padding: "9px 13px" }}>Venue</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(function (p) {
-                  return (
-                    <tr key={p.id} style={{ borderTop: "1px solid rgba(255,255,255,.055)" }}>
-                      <td style={{ padding: "9px 13px" }}>
-                        <div style={{ fontWeight: 580 }}>{p.symbol}</div>
-                        {p.name && <div style={{ color: "#5d6b82", fontSize: 11.5, maxWidth: 230, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>}
-                        {p.flags.map(function (f, i) {
-                          return <div key={i} style={{ color: f.indexOf("REVIEW") === 0 ? "#ffb020" : "#5d6b82", fontSize: 11, marginTop: 3, maxWidth: 330, lineHeight: 1.4 }}>— {f}</div>;
-                        })}
-                      </td>
-                      <td style={{ padding: "9px 8px" }}>
-                        <span style={{ color: KIND_COLOR[p.kind] || "#9aa5b8", fontSize: 11.5 }}>{p.kind}</span>
-                      </td>
-                      <td style={{ padding: "9px 8px", textAlign: "right", fontFamily: "ui-monospace, monospace" }}>{qty(p.quantity)}</td>
-                      <td style={{ padding: "9px 8px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: "#9aa5b8" }}>{p.price == null ? "—" : usd(p.price)}</td>
-                      <td style={{ padding: "9px 8px", textAlign: "right", fontFamily: "ui-monospace, monospace", fontWeight: 580 }}>{usd(p.usdValue)}</td>
-                      <td style={{ padding: "9px 13px", color: "#7d8aa0", fontSize: 12 }}>
-                        {p.venue}
-                        {p.priceSource && <div style={{ color: "#48556b", fontSize: 10.5 }}>{p.priceSource}</div>}
-                      </td>
-                    </tr>
                   );
                 })}
-                {!rows.length && (
-                  <tr><td colSpan={6} style={{ padding: 22, textAlign: "center", color: "#5d6b82" }}>Nothing in this bucket.</td></tr>
-                )}
-              </tbody>
-            </table>
+              </Card>
+            </div>
+          )}
+
+          {/* ── Holdings table (also the accessible table view) ───────── */}
+          <div style={{ marginTop: 14 }}>
+            <Card pad={0}>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", padding: "15px 18px", borderBottom: "1px solid " + LINE }}>
+                <Segmented value={bucket} onChange={setBucket} options={[
+                  { k: "ok", label: "Holdings " + ((buckets.ok || []).length) },
+                  { k: "dust", label: "Dust " + ((buckets.dust || []).length) },
+                  { k: "unpriced", label: "Unpriced " + ((buckets.unpriced || []).length) },
+                  { k: "spam", label: "Quarantined " + ((buckets.spam || []).length) },
+                ]} />
+                <div style={{ marginLeft: "auto", display: "flex", gap: 10, alignItems: "center" }}>
+                  <span style={{ fontSize: 11, color: INK3 }}>group</span>
+                  <Segmented value={groupMode} onChange={setGroupMode} options={[
+                    { k: "none", label: "Flat" }, { k: "class", label: "Class" },
+                    { k: "venue", label: "Venue" }, { k: "liq", label: "Liquidity" },
+                  ]} />
+                  <span style={{ fontSize: 11, color: INK3 }}>sort</span>
+                  <Segmented value={sortKey} onChange={setSortKey} options={[
+                    { k: "usdValue", label: "Value" }, { k: "change", label: "24h" }, { k: "symbol", label: "A–Z" },
+                  ]} />
+                </div>
+              </div>
+
+              {bucket === "spam" && (
+                <p style={{ color: INK2, fontSize: 12, padding: "13px 18px 0", lineHeight: 1.6, margin: 0 }}>
+                  Unsolicited airdrops imitating real tokens, plus contracts you flagged. Several spell their
+                  ticker with Cyrillic lookalikes and carry a &ldquo;claim&rdquo; URL. <strong style={{ color: "#ff9b9b" }}>Do not
+                  interact with these</strong> — approving one is how wallets get drained. Never counted.
+                </p>
+              )}
+
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 880 }}>
+                  <thead>
+                    <tr style={{ color: INK3, fontSize: 10.5, textTransform: "uppercase", letterSpacing: .7, background: "rgba(255,255,255,.02)" }}>
+                      <th style={{ textAlign: "left", padding: "9px 14px" }}>Asset</th>
+                      <th style={{ textAlign: "left", padding: "9px 8px" }}>Class</th>
+                      <th style={{ textAlign: "left", padding: "9px 8px" }}>Liquidity</th>
+                      <th style={{ textAlign: "right", padding: "9px 8px" }}>Quantity</th>
+                      <th style={{ textAlign: "right", padding: "9px 8px" }}>Price</th>
+                      <th style={{ textAlign: "right", padding: "9px 8px" }}>24h</th>
+                      <th style={{ textAlign: "right", padding: "9px 8px" }}>Value</th>
+                      <th style={{ textAlign: "right", padding: "9px 8px" }}>Weight</th>
+                      <th style={{ textAlign: "left", padding: "9px 14px" }}>Venue</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {grouped.map(function (g) {
+                      var sub = g.rows.reduce(function (a, b) { return a + (b.usdValue || 0); }, 0);
+                      return (
+                        <Fragment key={"g-" + (g.key || "flat")}>
+                          {g.key && (
+                            <tr key={"h-" + g.key}>
+                              <td colSpan={9} style={{ padding: "11px 14px 7px", background: "rgba(255,255,255,.025)", borderTop: "1px solid " + LINE }}>
+                                <span style={{ fontSize: 11, color: INK2, textTransform: "uppercase", letterSpacing: .8, fontWeight: 600 }}>{g.key}</span>
+                                <span style={{ fontSize: 11.5, color: INK3, marginLeft: 11, fontFamily: "ui-monospace, monospace" }}>
+                                  {usd(sub, 0)} · {g.rows.length}
+                                </span>
+                              </td>
+                            </tr>
+                          )}
+                          {g.rows.map(function (p) {
+                            var w = snap.totalUsd ? (p.usdValue || 0) / snap.totalUsd * 100 : 0;
+                            return (
+                              <tr key={p.id} style={{ borderTop: "1px solid " + LINE }}>
+                                <td style={{ padding: "9px 14px", maxWidth: 290 }}>
+                                  <div style={{ fontWeight: 600 }}>{p.symbol}</div>
+                                  {p.name && <div style={{ color: INK3, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>}
+                                  {p.flags.map(function (f, i) {
+                                    return <div key={i} style={{ color: /^REVIEW|NOT valued|denylisted|homoglyph|url-in-name|promises/.test(f) ? "#e6a23c" : INK3, fontSize: 10.5, marginTop: 2, lineHeight: 1.45 }}>— {f}</div>;
+                                  })}
+                                </td>
+                                <td style={{ padding: "9px 8px", color: INK2, fontSize: 11.5 }}>{p.assetClass}</td>
+                                <td style={{ padding: "9px 8px", color: INK3, fontSize: 11.5 }}>{p.liquidity}</td>
+                                <td style={{ padding: "9px 8px", textAlign: "right", fontFamily: "ui-monospace, monospace" }}>{qty(p.quantity)}</td>
+                                <td style={{ padding: "9px 8px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: INK2 }}>{p.price == null ? "—" : usd(p.price)}</td>
+                                <td style={{ padding: "9px 8px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: p.change24hPct == null ? INK3 : p.change24hPct >= 0 ? GOOD : BAD }}>
+                                  {p.change24hPct == null ? "—" : pct(p.change24hPct, 1)}
+                                </td>
+                                <td style={{ padding: "9px 8px", textAlign: "right", fontFamily: "ui-monospace, monospace", fontWeight: 600 }}>{usd(p.usdValue)}</td>
+                                <td style={{ padding: "9px 8px", textAlign: "right", color: INK3, fontFamily: "ui-monospace, monospace" }}>{w ? w.toFixed(1) + "%" : "—"}</td>
+                                <td style={{ padding: "9px 14px", color: INK3, fontSize: 11.5 }}>
+                                  {p.venue}
+                                  {p.priceSource && <div style={{ color: "#44506a", fontSize: 10 }}>{p.priceSource}</div>}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </Fragment>
+                      );
+                    })}
+                    {!rows.length && <tr><td colSpan={9} style={{ padding: 26, textAlign: "center", color: INK3 }}>Nothing in this bucket.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
           </div>
 
-          {/* Provenance */}
-          <section style={{ marginTop: 26 }}>
-            <div style={{ fontSize: 11.5, color: "#5d6b82", textTransform: "uppercase", letterSpacing: 1.1, marginBottom: 9 }}>Sources</div>
-            <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
-              {snap.sources.map(function (s) {
-                var color = s.ok ? (s.partial ? "#ffb020" : "#2fd97b") : "#ff5c5c";
-                return (
-                  <div key={s.name} title={s.error || ""}
-                    style={{ border: "1px solid rgba(255,255,255,.1)", borderRadius: 7, padding: "6px 11px", fontSize: 12 }}>
-                    <span style={{ color: color, marginRight: 6 }}>●</span>
-                    <span style={{ color: "#c3cddd" }}>{s.name}</span>
-                    <span style={{ color: "#5d6b82", marginLeft: 7 }}>{s.count}</span>
-                  </div>
-                );
-              })}
-            </div>
-            {snap.warnings.length > 0 && (
-              <ul style={{ marginTop: 12, paddingLeft: 18, color: "#ffb020", fontSize: 12, lineHeight: 1.65 }}>
-                {snap.warnings.map(function (w, i) { return <li key={i}>{w}</li>; })}
-              </ul>
-            )}
-          </section>
+          {/* ── Provenance ───────────────────────────────────────────── */}
+          <div style={{ marginTop: 14 }}>
+            <Card title="Sources"
+              subtitle="Every figure traces to the feed that produced it. A source that fails is reported as failed, never as zero.">
+              <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
+                {snap.sources.map(function (s) {
+                  var c = s.ok ? (s.partial ? SERIES[3] : GOOD) : BAD;
+                  return (
+                    <div key={s.name} title={s.error || ""}
+                      style={{ border: "1px solid " + LINE, borderRadius: 8, padding: "6px 11px", fontSize: 11.5 }}>
+                      <span style={{ color: c, marginRight: 7 }}>●</span>
+                      <span style={{ color: INK2 }}>{s.name}</span>
+                      <span style={{ color: INK3, marginLeft: 8 }}>{s.count}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              {snap.history && snap.history.coverage.untrackedPositions.length > 0 && (
+                <p style={{ fontSize: 11.5, color: INK3, marginTop: 12, lineHeight: 1.6 }}>
+                  {compact(snap.history.coverage.untrackedUsd)} of value has no usable price history and is excluded from the chart.
+                </p>
+              )}
+              {snap.warnings.length > 0 && (
+                <ul style={{ marginTop: 12, paddingLeft: 18, color: "#e6a23c", fontSize: 11.5, lineHeight: 1.7 }}>
+                  {snap.warnings.map(function (w, i) { return <li key={i}>{w}</li>; })}
+                </ul>
+              )}
+            </Card>
+          </div>
         </>
       )}
     </main>

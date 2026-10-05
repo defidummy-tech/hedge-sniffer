@@ -9,6 +9,9 @@ import { collectRaydium } from "./collectors/raydium.mjs";
 import { collectKamino } from "./collectors/kamino.mjs";
 import { collectBitcoin } from "./collectors/bitcoin.mjs";
 import { collectEquities } from "./collectors/equities.mjs";
+import { enrich, groupBy, concentration } from "./categories.mjs";
+import { buildHistory, build24hChange, attachChange } from "./history.mjs";
+import { record as recordSnapshot, measuredSeries } from "./snapshots.mjs";
 
 var HERE = path.dirname(fileURLToPath(import.meta.url));
 var CONFIG_DIR = path.join(HERE, "..", "config");
@@ -96,7 +99,40 @@ export async function collectAll(opts) {
     }
   });
 
-  return summarize(positions, warnings, sources);
+  var snap = summarize(positions, warnings, sources);
+
+  // Analytics are opt-out: they add a few seconds of upstream calls, and a failure in
+  // any of them must not take the balances down with it.
+  if (o.analytics !== false) {
+    try {
+      var changes = await build24hChange(snap.positions);
+      snap.positions = attachChange(snap.positions, changes);
+      var moved = snap.positions.filter(function (p) { return p.bucket === "ok" && p.change24hUsd != null; });
+      snap.change24hUsd = moved.reduce(function (a, b) { return a + b.change24hUsd; }, 0);
+      snap.change24hPct = snap.totalUsd ? (snap.change24hUsd / (snap.totalUsd - snap.change24hUsd)) * 100 : 0;
+      snap.change24hCoveragePct = snap.totalUsd
+        ? moved.reduce(function (a, b) { return a + b.usdValue; }, 0) / snap.totalUsd * 100 : 0;
+    } catch (e) { warnings.push("24h change failed: " + e.message); }
+
+    try { snap.history = await buildHistory(snap.positions, { days: o.historyDays || 90 }); }
+    catch (e) { warnings.push("history failed: " + e.message); snap.history = null; }
+  }
+
+  snap.positions = enrich(snap.positions);
+  var ok = snap.positions.filter(function (p) { return p.bucket === "ok" && p.usdValue != null; });
+  snap.byAssetClass = groupBy(ok, function (p) { return p.assetClass; });
+  snap.byLiquidity  = groupBy(ok, function (p) { return p.liquidity; });
+  snap.bySector     = groupBy(ok.filter(function (p) { return p.kind !== "debt"; }), function (p) { return p.sector; });
+  snap.byRegion     = groupBy(ok, function (p) { return p.region; });
+  snap.byUnderlying = groupBy(ok, function (p) { return p.underlying; });
+  snap.concentration = concentration(ok);
+
+  if (o.recordSnapshot !== false) {
+    snap.snapshotWrite = recordSnapshot(snap);
+  }
+  snap.measured = measuredSeries();
+
+  return snap;
 }
 
 export function summarize(positions, warnings, sources) {

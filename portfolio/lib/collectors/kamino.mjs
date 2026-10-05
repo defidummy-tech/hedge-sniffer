@@ -78,7 +78,7 @@ export async function collectKamino(wallet) {
           quantity: usd, price: 1, usdValue: usd,
           priceSource: "kamino:marketValueSf",
           flags: ["quantity shown in USD - deposit is held as cTokens", "obligation " + tag + "…"],
-          meta: { obligation: ob.obligationAddress, reserve: d.depositReserve, market: market.lendingMarket, cTokenAmount: d.depositedAmount },
+          meta: { obligation: ob.obligationAddress, reserve: d.depositReserve, market: market.lendingMarket, cTokenAmount: d.depositedAmount, valuation: "ratio" },
         }));
       });
 
@@ -96,7 +96,7 @@ export async function collectKamino(wallet) {
           quantity: -usd, price: 1, usdValue: -usd,
           priceSource: "kamino:marketValueSf",
           flags: ["liability - subtracted from net worth", "obligation " + tag + "…"],
-          meta: { obligation: ob.obligationAddress, reserve: b.borrowReserve, market: market.lendingMarket },
+          meta: { obligation: ob.obligationAddress, reserve: b.borrowReserve, market: market.lendingMarket, valuation: "ratio" },
         }));
       });
     });
