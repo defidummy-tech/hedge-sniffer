@@ -158,6 +158,37 @@ Two deliberate non-obvious choices:
 - **Public Solana RPC rate-limits.** Set `SOLANA_RPC_URL` to a paid endpoint if
   collection starts failing.
 
+## Desktop widget
+
+A compact always-on-top window at `/portfolio/widget` — net worth, today's move, a
+30-day sparkline, the biggest movers and the liquid/staked/borrowed split. Not the
+dashboard scaled down: a widget is read in glances, so it carries only what answers
+"is anything happening", with the full view one click away.
+
+Launch it with the **Portfolio Widget** shortcut on the Desktop, or:
+
+```bat
+scripts\widget.cmd          REM open it
+scripts\widget.cmd /top     REM ...and pin it above other windows
+```
+
+The launcher starts the server if it is not already running, waits for it to answer,
+then opens the page in the browser's app mode — no tabs, no address bar. It uses Edge
+(always present on Windows 11) or Chrome, with its own user-data-dir so the window
+stays out of your normal browsing session and keeps its own size and position.
+
+Always-on-top goes through the Win32 window manager in `scripts/pin-window.ps1`, since
+no browser exposes a switch for it. Nothing is installed and nothing changes
+permanently — the flag lives on that window and dies with it. To unpin without
+closing:
+
+```powershell
+powershell -File scripts\pin-window.ps1 -Unpin
+```
+
+The widget reads the same cached snapshot as the dashboard rather than forcing its own
+collection, so running both costs no extra upstream traffic.
+
 ## Keeping it current
 
 **Prices and on-chain balances** are fetched fresh on every collection — nothing is
