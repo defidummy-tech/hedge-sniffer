@@ -33,6 +33,14 @@ type Snapshot = {
   error?: string;
 };
 
+function ageLabel(iso: string) {
+  var secs = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (secs < 60) return "updated " + secs + "s ago";
+  var m = Math.floor(secs / 60);
+  if (m < 60) return "updated " + m + "m ago";
+  return "updated " + Math.floor(m / 60) + "h ago";
+}
+
 function entries(o: Record<string, number> | undefined) {
   return Object.entries(o || {}).map(function (e) { return { label: e[0], value: e[1] }; })
     .sort(function (a, b) { return Math.abs(b.value) - Math.abs(a.value); });
@@ -46,16 +54,55 @@ export default function PortfolioPage() {
   var [sortKey, setSortKey] = useState("usdValue");
   var [groupMode, setGroupMode] = useState("none");
   var [breakdown, setBreakdown] = useState("underlying");
+  var [autoRefresh, setAutoRefresh] = useState(true);
+  var [, setTick] = useState(0);
 
-  function load(refresh?: boolean) {
-    setLoading(true); setErr(null);
-    fetch("/api/portfolio" + (refresh ? "?refresh=1" : ""))
+  // A background poll must not blank the page or disable the controls, so a quiet
+  // refresh leaves `loading` alone and only swaps the data in when it arrives.
+  function load(refresh?: boolean, quiet?: boolean) {
+    if (!quiet) { setLoading(true); setErr(null); }
+    return fetch("/api/portfolio" + (refresh ? "?refresh=1" : ""))
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (j.error) { setErr(j.error); setSnap(null); } else setSnap(j); })
-      .catch(function (e) { setErr(String(e.message || e)); })
-      .finally(function () { setLoading(false); });
+      .then(function (j) {
+        if (j.error) { if (!quiet) { setErr(j.error); setSnap(null); } }
+        else { setSnap(j); setErr(null); }
+      })
+      .catch(function (e) { if (!quiet) setErr(String(e.message || e)); })
+      .finally(function () { if (!quiet) setLoading(false); });
   }
-  useEffect(function () { load(); }, []);
+  useEffect(function () {
+    // Honour ?refresh=1 on the page URL too — it reads as "force a re-collect",
+    // and silently serving the cache instead is a trap worth not leaving in.
+    var force = typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("refresh") === "1";
+    load(force);
+  }, []);
+
+  // Live polling. Paused while the tab is hidden — a dashboard sitting in a background
+  // tab should not keep nine upstreams busy — and resumed on return if data is stale.
+  useEffect(function () {
+    if (!autoRefresh) return;
+    var INTERVAL = 60000;
+    var timer = window.setInterval(function () {
+      if (document.visibilityState === "visible") load(true, true);
+    }, INTERVAL);
+    function onVisible() {
+      if (document.visibilityState !== "visible") return;
+      var age = snap ? Date.now() - Date.parse(snap.generatedAt) : Infinity;
+      if (age > INTERVAL) load(true, true);
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    return function () {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [autoRefresh, snap]);
+
+  // Re-render once a second so the "updated Ns ago" label actually counts.
+  useEffect(function () {
+    var t = window.setInterval(function () { setTick(function (n) { return n + 1; }); }, 1000);
+    return function () { window.clearInterval(t); };
+  }, []);
 
   var buckets = useMemo(function () {
     var g: Record<string, Position[]> = {};
@@ -122,12 +169,31 @@ export default function PortfolioPage() {
         <span style={{ color: INK3, fontSize: 11.5, fontFamily: "ui-monospace, monospace" }}>
           {snap ? new Date(snap.generatedAt).toLocaleString() : "—"}
         </span>
+        {snap && (
+          <span style={{ fontSize: 11, color: INK3, display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{
+              width: 7, height: 7, borderRadius: "50%",
+              background: autoRefresh ? GOOD : INK3,
+              boxShadow: autoRefresh ? "0 0 0 3px rgba(25,158,112,.15)" : "none",
+            }} />
+            {ageLabel(snap.generatedAt)}
+          </span>
+        )}
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
           {snap && (
             <span style={{ fontSize: 11, color: INK3 }}>
               {snap.sources.filter(function (s) { return s.ok; }).length}/{snap.sources.length} sources
             </span>
           )}
+          <button onClick={function () { setAutoRefresh(!autoRefresh); }}
+            title={autoRefresh ? "Live updates on — polling every 60s while this tab is visible" : "Live updates paused"}
+            style={{
+              background: "transparent", color: autoRefresh ? GOOD : INK3,
+              border: "1px solid " + LINE, borderRadius: 8, padding: "7px 12px",
+              fontSize: 11.5, cursor: "pointer",
+            }}>
+            {autoRefresh ? "Live" : "Paused"}
+          </button>
           <button onClick={function () { load(true); }} disabled={loading}
             style={{
               background: "transparent", color: loading ? INK3 : "#00e5ff",

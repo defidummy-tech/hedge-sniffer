@@ -158,6 +158,50 @@ Two deliberate non-obvious choices:
 - **Public Solana RPC rate-limits.** Set `SOLANA_RPC_URL` to a paid endpoint if
   collection starts failing.
 
+## Keeping it current
+
+**Prices and on-chain balances** are fetched fresh on every collection — nothing is
+cached beyond 60 seconds. **Broker share counts are not**: they come from screenshots
+and sit in `equities.json` until you edit them. Update `qty` after a stock trade;
+the price updates itself.
+
+**The dashboard polls every 60 seconds** while its tab is visible, and pauses when it
+is hidden so a forgotten background tab does not keep nine upstreams busy. The header
+shows a live dot and how stale the data is; the Live button pauses it.
+
+**A Windows scheduled task** records one snapshot per day:
+
+| | |
+|---|---|
+| Task | `HedgeSniffer Portfolio Snapshot` |
+| Runs | `scripts/snapshot.cmd` daily at 22:30 (after the US close) |
+| Log | `portfolio/snapshots/_run.log` |
+
+This matters because the measured history line can only have a point for a day that
+was actually recorded. A missed day is a permanent hole — nothing can reconstruct what
+was held then.
+
+Two defaults were left in place because changing them needs an elevated process:
+the task will **not** catch up a run missed while the machine was off, and will **not**
+start while on battery. To fix both, in an **Administrator** PowerShell:
+
+```powershell
+$t = 'HedgeSniffer Portfolio Snapshot'
+$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
+     -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable `
+     -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -MultipleInstances IgnoreNew
+$d = New-ScheduledTaskTrigger -Daily -At 22:30
+$l = New-ScheduledTaskTrigger -AtLogOn; $l.Delay = 'PT5M'
+Set-ScheduledTask -TaskName $t -Trigger $d,$l -Settings $s
+```
+
+To change the time, or remove it entirely:
+
+```powershell
+schtasks /Change /TN "HedgeSniffer Portfolio Snapshot" /ST 18:00
+schtasks /Delete /TN "HedgeSniffer Portfolio Snapshot" /F
+```
+
 ## Secrets
 
 `.env.local` is gitignored and holds optional keys:
