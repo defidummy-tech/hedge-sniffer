@@ -77,9 +77,12 @@ subtotalled separately and shown in its own tab, never silently folded in or dro
 
 - **`dust`** — real but below `dustUsd`.
 - **`unpriced`** — no price source would quote it. Mostly dead tokens and spam.
-- **`spam`** — unsolicited airdrops that imitate real tokens. Several in these wallets
-  spell their ticker with Cyrillic lookalikes and carry a "claim" URL.
-  **Do not interact with them** — approving one is how wallets get drained.
+- **`spam`** — unsolicited airdrops that imitate real tokens, and tokens whose name
+  promises a return. Several in these wallets spell their ticker with Cyrillic
+  lookalikes and carry a "claim" URL. **Do not interact with them** — approving one is
+  how wallets get drained. Heuristics do not catch everything: a scam with an ordinary
+  name still reads as a genuine holding, so `overrides.json` has a `denylist` of
+  contracts to always quarantine, with `_denylistNotes` to record why.
 - **`unverified`** — the tracker can read a number but can't confirm what it means.
 
 Every row carries its `priceSource`, so any figure can be traced to whoever quoted it.
