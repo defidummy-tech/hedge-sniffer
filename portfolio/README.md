@@ -117,11 +117,10 @@ Two deliberate non-obvious choices:
   BSC, so its token contracts are listed under `chainTokens.bsc` in `wallets.json` and
   read with on-chain `balanceOf`. A wrong address is harmless — the balance reads 0 and
   the row is dropped — but a token you buy later will not appear until it is added.
-  Set `ETHERSCAN_API_KEY` in `.env.local` to auto-discover instead — a **free** key is
-  enough, since discovery reads ERC-20 transfer history (`tokentx`) rather than the paid
-  `addresstokenbalance` endpoint. If the key is missing or rejected the collector falls
-  back to the configured list and says so in the warnings, rather than quietly
-  pretending auto-discovery worked.
+  Discovery there instead walks PancakeSwap's public token list and runs `balanceOf`
+  over every entry, keeping only the ones with a real balance — keyless, and it picks
+  up new purchases automatically as long as the token is on that list. Anything not on
+  it still needs a `chainTokens` entry.
 - **Public Solana RPC rate-limits.** Set `SOLANA_RPC_URL` to a paid endpoint if
   collection starts failing.
 
@@ -131,11 +130,15 @@ Two deliberate non-obvious choices:
 
 | Variable | Effect |
 |---|---|
-| `ETHERSCAN_API_KEY` | Auto-discovers tokens on BNB Chain. Free tier is enough. |
+| `ETHERSCAN_API_KEY` | Token discovery on Ethereum and Arbitrum. **The free tier does not cover BNB Chain or Base** — it returns "Free API access is not supported for this chain" — so it does not help there. Optional; Blockscout already covers both those chains. |
 | `SOLANA_RPC_URL` | A paid Solana RPC; the public one rate-limits under load. |
 
-Both the CLI and the dashboard read it. Neither is required — without them the tracker
-uses the configured token list and the public RPC.
+Both the CLI and the dashboard read it. Neither is required.
+
+Discovery strategy per chain, in order: explorer index (Blockscout) → Etherscan V2 if a
+key is set and the chain is covered → public token list → the explicit `chainTokens`
+entries. Whatever the source, every candidate balance is confirmed with an on-chain
+`balanceOf`, so a bad or stale candidate drops out instead of inventing a holding.
 
 ## Price sources
 

@@ -7,29 +7,37 @@ import { stakedInfo, lpInfo } from "../staked-assets.mjs";
 
 export var CHAINS = {
   ethereum: {
+    label: "Ethereum",
     chain: mainnet, llama: "ethereum", native: "ETH", nativeKey: "coingecko:ethereum",
     scan: "https://eth.blockscout.com", etherscanChainId: 1,
     rpcs: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://rpc.flashbots.net"],
   },
   base: {
+    label: "Base",
     chain: base, llama: "base", native: "ETH", nativeKey: "coingecko:ethereum",
     scan: "https://base.blockscout.com", etherscanChainId: 8453,
     rpcs: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"],
   },
   arbitrum: {
+    label: "Arbitrum",
     chain: arbitrum, llama: "arbitrum", native: "ETH", nativeKey: "coingecko:ethereum",
     scan: "https://arbitrum.blockscout.com", etherscanChainId: 42161,
     rpcs: ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org"],
   },
   hyperevm: {
+    label: "HyperEVM",
     chain: null, llama: "hyperliquid", native: "HYPE", nativeKey: "coingecko:hyperliquid",
     scan: null, rpcs: ["https://rpc.hyperliquid.xyz/evm"],
   },
   // BNB Chain has no keyless token-balance explorer, so discovery relies on the
   // configured `chainTokens` list unless ETHERSCAN_API_KEY is set.
   bsc: {
+    label: "BNB Chain",
     chain: bsc, llama: "bsc", native: "BNB", nativeKey: "coingecko:binancecoin",
     scan: null, etherscanChainId: 56,
+    // Etherscan's free tier excludes BSC entirely, so discovery works off a public
+    // token list instead: every entry gets a balanceOf and only real holdings survive.
+    tokenList: "https://tokens.pancakeswap.finance/pancakeswap-extended.json",
     rpcs: ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com", "https://bsc-dataseed1.defibit.io"],
   },
 };
@@ -148,6 +156,37 @@ async function discoverViaEtherscan(key, addr) {
   return out;
 }
 
+/**
+ * Candidate tokens from a public token list. The list says nothing about what this
+ * address owns — it is purely a set of contracts worth checking. Every candidate is
+ * priced out by the balanceOf pass below, so a list of a thousand tokens costs a few
+ * batched multicalls and yields only genuine holdings.
+ */
+var tokenListCache = {};
+async function discoverViaTokenList(key) {
+  var c = CHAINS[key];
+  if (!c.tokenList) return [];
+  if (tokenListCache[key]) return tokenListCache[key];
+  var r = await fetch(c.tokenList);
+  if (!r.ok) throw new Error("token list HTTP " + r.status);
+  var j = await r.json();
+  var chainId = c.chain && c.chain.id;
+  var out = (j.tokens || [])
+    .filter(function (t) { return !chainId || t.chainId === chainId; })
+    .map(function (t) {
+      return {
+        contract: String(t.address || "").toLowerCase(),
+        symbol: t.symbol || "?",
+        name: t.name || null,
+        decimals: typeof t.decimals === "number" ? t.decimals : 18,
+        indexedQuantity: null,
+      };
+    })
+    .filter(function (t) { return t.contract; });
+  tokenListCache[key] = out;
+  return out;
+}
+
 async function discoverTokens(key, addr, extraContracts, warnings) {
   var c = CHAINS[key];
   var candidates = [];
@@ -180,9 +219,15 @@ async function discoverTokens(key, addr, extraContracts, warnings) {
     }
     // Only meaningful for chains Etherscan actually covers; HyperEVM has no chain id
     // there, so silence is expected rather than a problem worth reporting.
-    if (!candidates.length && process.env.ETHERSCAN_API_KEY && c.etherscanChainId && warnings) {
-      warnings.push(key + " auto-discovery returned no tokens - check ETHERSCAN_API_KEY is valid; " +
-        "using the configured chainTokens list only");
+    if (!candidates.length && c.tokenList) {
+      try { candidates = await discoverViaTokenList(key); }
+      catch (e) { if (warnings) warnings.push(key + " token-list discovery failed: " + e.message); }
+    }
+    // Only worth reporting where auto-discovery was actually possible. A chain with no
+    // explorer, no Etherscan coverage and no token list is expected to be quiet.
+    var couldDiscover = (c.etherscanChainId && process.env.ETHERSCAN_API_KEY) || c.tokenList;
+    if (!candidates.length && couldDiscover && warnings) {
+      warnings.push(key + " auto-discovery found nothing; using the configured chainTokens list only");
     }
   }
 
@@ -302,7 +347,7 @@ export async function collectEvm(wallet, opts) {
     if (t.staleIndex) flags.push("explorer index showed " + t.staleIndex + "; on-chain balanceOf used instead");
     if (t.unverified) flags.push("balance from explorer index, not verified on-chain");
 
-    var venueBase = t.chainKey.charAt(0).toUpperCase() + t.chainKey.slice(1);
+    var venueBase = (CHAINS[t.chainKey] && CHAINS[t.chainKey].label) || t.chainKey;
     positions.push(mkPosition({
       id: "evm:" + t.chainKey + ":" + (t.contract || "native"),
       source: "evm:" + t.chainKey,
