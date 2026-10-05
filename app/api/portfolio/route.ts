@@ -8,6 +8,13 @@
 import { collectAll } from "../../../portfolio/lib/collect.mjs";
 
 export const dynamic = "force-dynamic";
+// Next patches the global fetch and, without this, keeps serving the first response
+// it ever saw for a given URL. In a long-running server that freezes every price
+// while `generatedAt` keeps advancing — the dashboard looks live and is not. The
+// collectors also pass cache:"no-store" per call; both are needed, since this config
+// does not reach fetches made by libraries such as viem.
+export const fetchCache = "force-no-store";
+export const revalidate = 0;
 export const maxDuration = 60;
 
 var CACHE_MS = 60_000;

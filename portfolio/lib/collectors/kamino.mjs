@@ -1,3 +1,6 @@
+// NOTE: every outbound fetch here passes cache:"no-store". Next.js patches the
+// global fetch and will otherwise serve the first response forever inside a
+// long-running server, freezing prices while the page still looks live.
 import { mkPosition } from "../types.mjs";
 
 /**
@@ -29,7 +32,7 @@ function sfToNumber(v) {
 }
 
 async function jget(url) {
-  var r = await fetch(url);
+  var r = await fetch(url, { cache: "no-store" });
   if (!r.ok) throw new Error(url.replace(API, "") + " HTTP " + r.status);
   return r.json();
 }

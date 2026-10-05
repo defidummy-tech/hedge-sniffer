@@ -1,9 +1,12 @@
+// NOTE: every outbound fetch here passes cache:"no-store". Next.js patches the
+// global fetch and will otherwise serve the first response forever inside a
+// long-running server, freezing prices while the page still looks live.
 import { mkPosition } from "../types.mjs";
 
 var API = "https://api.hyperliquid.xyz/info";
 
 async function info(body) {
-  var r = await fetch(API, {
+  var r = await fetch(API, { cache: "no-store", 
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });

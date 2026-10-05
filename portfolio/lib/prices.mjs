@@ -1,6 +1,9 @@
 // Price layer. Every price carries its source so a number on the dashboard can always
 // be traced back to who said it. Cached in-process; TTL keeps a dashboard refresh from
 // hammering four upstreams.
+// NOTE: every outbound fetch here passes cache:"no-store". Next.js patches the
+// global fetch and will otherwise serve the first response forever inside a
+// long-running server, freezing prices while the page still looks live.
 
 var cache = new Map();
 function memo(key, ttlMs, fn) {
@@ -12,7 +15,8 @@ function memo(key, ttlMs, fn) {
 }
 
 async function jget(url, opts) {
-  var r = await fetch(url, opts || { headers: { "User-Agent": "Mozilla/5.0" } });
+  var r = await fetch(url, Object.assign(
+    { headers: { "User-Agent": "Mozilla/5.0" } }, opts || {}, { cache: "no-store" }));
   if (!r.ok) throw new Error(url.split("?")[0] + " -> HTTP " + r.status);
   return r.json();
 }
@@ -94,7 +98,7 @@ export function llamaPrices(keys) {
 /** Hyperliquid mark prices for every perp + spot pair, one call. */
 export function hlMids() {
   return memo("hl:mids", 30000, async function () {
-    var r = await fetch("https://api.hyperliquid.xyz/info", {
+    var r = await fetch("https://api.hyperliquid.xyz/info", { cache: "no-store", 
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ type: "allMids" }),
     });

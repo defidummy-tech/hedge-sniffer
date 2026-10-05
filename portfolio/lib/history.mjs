@@ -16,7 +16,8 @@ var DAY = 86400;
 function dayStamp(ts) { return Math.floor(ts / DAY) * DAY; }
 
 async function jget(url, opts) {
-  var r = await fetch(url, opts || { headers: { "User-Agent": "Mozilla/5.0" } });
+  var r = await fetch(url, Object.assign(
+    { headers: { "User-Agent": "Mozilla/5.0" } }, opts || {}, { cache: "no-store" }));
   if (!r.ok) throw new Error(url.split("?")[0].slice(0, 60) + " HTTP " + r.status);
   return r.json();
 }

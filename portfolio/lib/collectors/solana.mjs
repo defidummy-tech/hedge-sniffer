@@ -1,3 +1,6 @@
+// NOTE: every outbound fetch here passes cache:"no-store". Next.js patches the
+// global fetch and will otherwise serve the first response forever inside a
+// long-running server, freezing prices while the page still looks live.
 import { mkPosition } from "../types.mjs";
 import { llamaPrices } from "../prices.mjs";
 import { classify } from "../spam.mjs";
@@ -8,7 +11,7 @@ var TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 var STAKE_PROGRAM = "Stake11111111111111111111111111111111111111";
 
 async function rpc(endpoint, method, params) {
-  var r = await fetch(endpoint, {
+  var r = await fetch(endpoint, { cache: "no-store", 
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: method, params: params }),
   });

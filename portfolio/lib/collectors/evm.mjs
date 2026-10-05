@@ -1,3 +1,6 @@
+// NOTE: every outbound fetch here passes cache:"no-store". Next.js patches the
+// global fetch and will otherwise serve the first response forever inside a
+// long-running server, freezing prices while the page still looks live.
 import { createPublicClient, http, fallback, formatUnits } from "viem";
 import { mainnet, base, arbitrum, bsc } from "viem/chains";
 import { mkPosition } from "../types.mjs";
@@ -76,7 +79,8 @@ function clientFor(key) {
   var urls = c.rpcs || [c.rpc];
   clientCache[key] = createPublicClient({
     chain: c.chain || undefined,
-    transport: fallback(urls.map(function (u) { return http(u, { retryCount: 2, retryDelay: 250, timeout: 20000 }); }),
+    transport: fallback(urls.map(function (u) { return http(u, { retryCount: 2, retryDelay: 250, timeout: 20000,
+        fetchOptions: { cache: "no-store" } }); }),
                         { rank: false }),
     batch: { multicall: true },
   });
@@ -128,7 +132,7 @@ async function discoverViaEtherscan(key, addr) {
     var url = "https://api.etherscan.io/v2/api?chainid=" + c.etherscanChainId +
       "&module=account&action=tokentx&address=" + addr +
       "&page=" + page + "&offset=1000&sort=desc&apikey=" + apiKey;
-    var r = await fetch(url);
+    var r = await fetch(url, { cache: "no-store" });
     if (!r.ok) throw new Error("etherscan v2 HTTP " + r.status);
     var j = await r.json();
     // "No transactions found" comes back as status 0 and is not an error.
@@ -167,7 +171,7 @@ async function discoverViaTokenList(key) {
   var c = CHAINS[key];
   if (!c.tokenList) return [];
   if (tokenListCache[key]) return tokenListCache[key];
-  var r = await fetch(c.tokenList);
+  var r = await fetch(c.tokenList, { cache: "no-store" });
   if (!r.ok) throw new Error("token list HTTP " + r.status);
   var j = await r.json();
   var chainId = c.chain && c.chain.id;
@@ -192,7 +196,7 @@ async function discoverTokens(key, addr, extraContracts, warnings) {
   var candidates = [];
 
   if (c.scan) {
-    var r = await fetch(c.scan + "/api/v2/addresses/" + addr + "/token-balances");
+    var r = await fetch(c.scan + "/api/v2/addresses/" + addr + "/token-balances", { cache: "no-store" });
     if (!r.ok) throw new Error(key + " token discovery HTTP " + r.status);
     var j = await r.json();
     candidates = (j || [])
