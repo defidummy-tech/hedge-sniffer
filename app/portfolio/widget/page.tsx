@@ -111,9 +111,14 @@ export default function Widget() {
 
   return (
     <main style={{
-      background: "#0b0f17", color: INK, minHeight: "100vh",
-      padding: "13px 15px 15px", fontFamily: "system-ui, -apple-system, sans-serif",
+      background: "#0b0f17", color: INK,
+      // dvh follows the phone's shrinking viewport as browser chrome hides;
+      // vh does not, and leaves a gap at the bottom.
+      minHeight: "100dvh",
+      padding: "max(13px, env(safe-area-inset-top)) max(15px, env(safe-area-inset-right)) max(15px, env(safe-area-inset-bottom)) max(15px, env(safe-area-inset-left))",
+      fontFamily: "system-ui, -apple-system, sans-serif",
       WebkitUserSelect: "none", userSelect: "none",
+      maxWidth: 520, margin: "0 auto",
     }}>
       {err && <div style={{ color: "#ff9b9b", fontSize: 12 }}>Collection failed: {err}</div>}
       {!s && !err && <div style={{ color: INK3, fontSize: 12.5, paddingTop: 30, textAlign: "center" }}>Loading…</div>}

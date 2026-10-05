@@ -189,6 +189,52 @@ powershell -File scripts\pin-window.ps1 -Unpin
 The widget reads the same cached snapshot as the dashboard rather than forcing its own
 collection, so running both costs no extra upstream traffic.
 
+## On your phone
+
+The server listens on localhost, which a phone cannot reach, so something has to
+change. All three options below keep the data private — none of them put it on the
+public internet.
+
+**Nothing is reachable from another device until you set a token.** Remote requests
+are refused outright while `PORTFOLIO_ACCESS_TOKEN` is unset, because an unset secret
+should fail closed rather than open. Localhost never needs it.
+
+### Same Wi-Fi (simplest)
+
+```bat
+npm run dev:lan
+```
+
+Then on the phone, once, open `http://<your-pc-ip>:3000/portfolio/widget?k=<token>`.
+The token is swapped for an httpOnly cookie and stripped from the URL, so it does not
+linger in history or a screenshot. After that the plain URL works for 90 days.
+
+Works only while the PC is awake, on the same network. Note that `dev:lan` exposes the
+port to **everyone on that Wi-Fi** — the token is what stands between them and your
+net worth, which is exactly why it is not optional. Think twice on café or office
+networks.
+
+### Anywhere, privately (recommended)
+
+Install [Tailscale](https://tailscale.com) on the PC and the phone. They join a private
+network of your own; nothing is published. Then `npm run dev:lan` and use the PC's
+Tailscale name. This works off your home network, survives IP changes, and
+`tailscale serve` can put real HTTPS in front — which is what lets Android install it
+as a proper app.
+
+### Add it to the home screen
+
+With the page open on the phone: **iOS** Share → Add to Home Screen; **Android**
+menu → Install app / Add to Home Screen. You get the generated icon, no address bar,
+and it launches like an app. Android only offers a true install over HTTPS, hence the
+Tailscale suggestion; over plain http it still works as a home-screen shortcut.
+
+Icons are generated, not committed as design assets:
+
+```bash
+node scripts/make-icons.mjs
+```
+
 ## Keeping it current
 
 **Prices and on-chain balances** are fetched fresh on every collection — nothing is
