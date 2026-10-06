@@ -86,12 +86,15 @@ export default function PortfolioPage() {
     if (!autoRefresh) return;
     var INTERVAL = 60000;
     var timer = window.setInterval(function () {
-      if (document.visibilityState === "visible") load(true, true);
+      // Read the cache, do NOT force. Forcing on a timer means the server never
+      // serves a cached result and collects back-to-back forever; with several
+      // tabs open that compounds until every request takes minutes.
+      if (document.visibilityState === "visible") load(false, true);
     }, INTERVAL);
     function onVisible() {
       if (document.visibilityState !== "visible") return;
       var age = snap ? Date.now() - Date.parse(snap.generatedAt) : Infinity;
-      if (age > INTERVAL) load(true, true);
+      if (age > INTERVAL) load(false, true);
     }
     document.addEventListener("visibilitychange", onVisible);
     return function () {

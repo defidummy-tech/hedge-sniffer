@@ -314,8 +314,15 @@ and sit in `equities.json` until you edit them. Update `qty` after a stock trade
 the price updates itself.
 
 **The dashboard polls every 60 seconds** while its tab is visible, and pauses when it
-is hidden so a forgotten background tab does not keep nine upstreams busy. The header
+is hidden so a forgotten background tab does not keep eleven upstreams busy. The header
 shows a live dot and how stale the data is; the Live button pauses it.
+
+Background polls **read the cache**; only the Refresh button forces a collection, and
+even that is honoured at most once every 45 seconds. This matters more than it sounds:
+a collection takes longer than the poll interval, so a timer that forces one means the
+server never serves a cached result and collects nose-to-tail forever. Several open
+tabs compound it until every request takes minutes — which is exactly what happened
+before the poll was changed to read the cache.
 
 **A Windows scheduled task** records one snapshot per day:
 

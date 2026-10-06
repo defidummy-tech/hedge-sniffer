@@ -336,29 +336,46 @@ export async function collectEvm(wallet, opts) {
   var priceKeys = [];
   var pending = [];
 
-  for (var i = 0; i < chains.length; i++) {
-    var key = chains[i];
-    if (!CHAINS[key]) { warnings.push("unknown chain: " + key); continue; }
+  // Chains are independent, so walk them concurrently. Sequentially this was the
+  // single largest contributor to collection time, and it grew with every chain and
+  // every wallet added.
+  var perChain = await Promise.all(chains.map(async function (key) {
+    if (!CHAINS[key]) return { key: key, warn: ["unknown chain: " + key], rows: [] };
     var c = CHAINS[key];
+    var rows = [];
+    var warn = [];
 
-    try {
-      var nat = await nativeBalance(key, addr);
-      if (nat > 0) {
-        pending.push({ chainKey: key, isNative: true, symbol: c.native, name: c.native + " (native)", quantity: nat, priceKey: c.nativeKey });
-        priceKeys.push(c.nativeKey);
+    var both = await Promise.allSettled([
+      nativeBalance(key, addr),
+      discoverTokens(key, addr, (wallet.chainTokens || {})[key], warn),
+    ]);
+
+    if (both[0].status === "fulfilled") {
+      if (both[0].value > 0) {
+        rows.push({ chainKey: key, isNative: true, symbol: c.native, name: c.native + " (native)",
+                    quantity: both[0].value, priceKey: c.nativeKey });
       }
-    } catch (e) { warnings.push(key + " native balance failed: " + e.message); }
+    } else {
+      warn.push("native balance failed: " + both[0].reason.message);
+    }
 
-    try {
-      var toks = await discoverTokens(key, addr, (wallet.chainTokens || {})[key], warnings);
-      /* eslint-disable no-loop-func */
-      toks.forEach(function (t) {
-        var pk = c.llama + ":" + t.contract;
-        pending.push({ chainKey: key, isNative: false, contract: t.contract, symbol: t.symbol, name: t.name, quantity: t.quantity, priceKey: pk });
-        priceKeys.push(pk);
+    if (both[1].status === "fulfilled") {
+      both[1].value.forEach(function (t) {
+        rows.push({ chainKey: key, isNative: false, contract: t.contract, symbol: t.symbol,
+                    name: t.name, quantity: t.quantity, priceKey: c.llama + ":" + t.contract,
+                    staleIndex: t.staleIndex, unverified: t.unverified });
       });
-    } catch (e) { warnings.push(key + " token discovery failed: " + e.message); }
-  }
+    } else {
+      warn.push("token discovery failed: " + both[1].reason.message);
+    }
+
+    return { key: key, warn: warn, rows: rows };
+  }));
+
+  perChain.forEach(function (r) {
+    r.warn.forEach(function (w) { warnings.push(r.key + " " + w); });
+    r.rows.forEach(function (row) { pending.push(row); priceKeys.push(row.priceKey); });
+  });
 
   var prices = {};
   try { prices = await llamaPrices(priceKeys); }

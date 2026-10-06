@@ -18,6 +18,11 @@ export const revalidate = 0;
 export const maxDuration = 60;
 
 var CACHE_MS = 60_000;
+// A full collection costs more than the poll interval, so an unrestricted ?refresh=1
+// lets clients queue collections nose-to-tail and starve each other. A forced refresh
+// is honoured at most this often; otherwise it is served from cache like any other.
+var MIN_FORCED_INTERVAL_MS = 45_000;
+var lastCollectionStart = 0;
 var cached: { data: any; timestamp: number } | null = null;
 var inflight: Promise<any> | null = null;
 
@@ -26,6 +31,7 @@ async function getSnapshot() {
   // Collapse concurrent refreshes onto one collection run.
   if (inflight) return inflight;
 
+  lastCollectionStart = Date.now();
   inflight = collectAll({ solanaRpc: process.env.SOLANA_RPC_URL })
     .then(function (snap: any) {
       cached = { data: snap, timestamp: Date.now() };
@@ -39,7 +45,10 @@ async function getSnapshot() {
 export async function GET(req: Request) {
   try {
     var url = new URL(req.url);
-    if (url.searchParams.get("refresh") === "1") cached = null;
+    if (url.searchParams.get("refresh") === "1" &&
+        Date.now() - lastCollectionStart > MIN_FORCED_INTERVAL_MS) {
+      cached = null;
+    }
 
     var snap = await getSnapshot();
     return Response.json(snap, {
