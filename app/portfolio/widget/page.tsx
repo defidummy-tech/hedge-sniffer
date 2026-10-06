@@ -15,6 +15,7 @@ type P = {
 };
 type Snap = {
   generatedAt: string; totalUsd: number;
+  incomplete?: boolean; failedSources?: string[];
   change24hUsd?: number; change24hPct?: number;
   byLiquidity?: Record<string, number>;
   history?: { series: { t: number; value: number }[] } | null;
@@ -139,9 +140,15 @@ export default function Widget() {
             </span>
           </div>
 
-          <div style={{ fontSize: 31, fontWeight: 680, letterSpacing: -.9, fontFamily: "ui-monospace, monospace", lineHeight: 1 }}>
+          <div style={{ fontSize: 31, fontWeight: 680, letterSpacing: -.9, fontFamily: "ui-monospace, monospace",
+                        lineHeight: 1, color: s.incomplete ? "#e6a23c" : INK }}>
             {usd(s.totalUsd, 0)}
           </div>
+          {s.incomplete && (
+            <div style={{ marginTop: 5, fontSize: 10.5, color: "#e6a23c" }}>
+              incomplete — {(s.failedSources || []).join(", ")} did not report
+            </div>
+          )}
 
           {s.change24hUsd != null && (
             <div style={{ marginTop: 6, fontSize: 12.5, color: up ? GOOD : BAD, fontFamily: "ui-monospace, monospace" }}>

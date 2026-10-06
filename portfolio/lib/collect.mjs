@@ -173,8 +173,16 @@ export function summarize(positions, warnings, sources) {
     byVenue[p.venue] = (byVenue[p.venue] || 0) + p.usdValue;
   });
 
+  // A failed collector contributes no positions, which silently SUBTRACTS whatever it
+  // was holding from the total. A warning at the foot of the page is not enough when
+  // the headline number is the thing that is wrong, so incompleteness is reported as a
+  // first-class property of the snapshot and shown next to the total itself.
+  var failed = (sources || []).filter(function (s) { return !s.ok; });
+
   return {
     generatedAt: new Date().toISOString(),
+    incomplete: failed.length > 0,
+    failedSources: failed.map(function (s) { return s.name; }),
     // The headline number counts ONLY `ok` positions. Dust, spam, unpriced and
     // unverified each get their own subtotal so nothing is hidden and nothing
     // questionable is smuggled into the total.

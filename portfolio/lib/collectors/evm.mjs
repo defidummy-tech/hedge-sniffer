@@ -373,7 +373,11 @@ export async function collectEvm(wallet, opts) {
   }));
 
   perChain.forEach(function (r) {
-    r.warn.forEach(function (w) { warnings.push(r.key + " " + w); });
+    // discoverTokens already prefixes its warnings with the chain, so only the ones
+    // raised here need it.
+    r.warn.forEach(function (w) {
+      warnings.push(w.indexOf(r.key + " ") === 0 ? w : r.key + " " + w);
+    });
     r.rows.forEach(function (row) { pending.push(row); priceKeys.push(row.priceKey); });
   });
 

@@ -19,6 +19,7 @@ type Position = {
 };
 type Snapshot = {
   generatedAt: string; totalUsd: number;
+  incomplete?: boolean; failedSources?: string[];
   subtotals: Record<string, number>;
   byKind: Record<string, number>; byVenue: Record<string, number>;
   byAssetClass: Record<string, number>; byLiquidity: Record<string, number>;
@@ -226,9 +227,17 @@ export default function PortfolioPage() {
           <div style={{ display: "grid", gridTemplateColumns: "minmax(260px,1fr) minmax(420px,2.3fr)", gap: 14, marginBottom: 14, alignItems: "stretch" }}>
             <Card pad={20}>
               <div style={{ fontSize: 10.5, color: INK3, textTransform: "uppercase", letterSpacing: 1, marginBottom: 7 }}>Net worth</div>
-              <div style={{ fontSize: 38, fontWeight: 680, letterSpacing: -1, fontFamily: "ui-monospace, monospace", lineHeight: 1 }}>
+              <div style={{ fontSize: 38, fontWeight: 680, letterSpacing: -1, fontFamily: "ui-monospace, monospace", lineHeight: 1,
+                             color: snap.incomplete ? "#e6a23c" : INK }}>
                 {usd(snap.totalUsd, 0)}
               </div>
+              {snap.incomplete && (
+                <div style={{ marginTop: 9, background: "rgba(230,162,60,.12)", border: "1px solid rgba(230,162,60,.45)",
+                              borderRadius: 8, padding: "8px 11px", fontSize: 11.5, color: "#e6a23c", lineHeight: 1.5 }}>
+                  <strong>Incomplete.</strong> {(snap.failedSources || []).join(", ")} did not report, so
+                  whatever they hold is missing from this figure — it is too low, not merely uncertain.
+                </div>
+              )}
               {snap.change24hUsd != null && (
                 <div style={{ marginTop: 10, fontSize: 13.5, color: snap.change24hUsd >= 0 ? GOOD : BAD, fontFamily: "ui-monospace, monospace" }}>
                   {snap.change24hUsd >= 0 ? "▲" : "▼"} {usd(Math.abs(snap.change24hUsd), 0)} ({pct(snap.change24hPct)}) <span style={{ color: INK3 }}>24h</span>
