@@ -170,6 +170,7 @@ export default function PortfolioPage() {
     <main style={{ padding: "22px 18px 70px", maxWidth: 1480, margin: "0 auto", background: BG, color: INK }}>
       <header style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", marginBottom: 20 }}>
         <h1 style={{ fontSize: 19, fontWeight: 650, letterSpacing: .2 }}>Portfolio</h1>
+        <a href="/portfolio/analysis" style={{ fontSize: 12, color: "#00e5ff", textDecoration: "none" }}>Analysis →</a>
         <span style={{ color: INK3, fontSize: 11.5, fontFamily: "ui-monospace, monospace" }}>
           {snap ? new Date(snap.generatedAt).toLocaleString() : "—"}
         </span>

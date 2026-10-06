@@ -13,7 +13,12 @@
 
 var DAY = 86400;
 
-function dayStamp(ts) { return Math.floor(ts / DAY) * DAY; }
+// ROUND, do not floor. DefiLlama returns a daily point at either 00:00:01 or
+// 23:59:56, so flooring drops those two into different UTC buckets and two assets
+// sampled a few seconds apart end up on different days. Correlations computed from
+// such series are not merely noisy — they are between mismatched dates. Rounding
+// snaps both forms to the same day.
+function dayStamp(ts) { return Math.round(ts / DAY) * DAY; }
 
 async function jget(url, opts) {
   var r = await fetch(url, Object.assign(
@@ -193,25 +198,38 @@ export async function buildHistory(positions, opts) {
   live.forEach(function (p, i) {
     var r = refs[i];
     if (!r) { untracked += p.usdValue; untrackedPositions.push({ symbol: p.symbol, venue: p.venue, usdValue: p.usdValue, why: "no price history for " + (p.priceSource || "unknown source") }); return; }
-    if (r.kind === "const") { tracked += p.usdValue; contributors.push({ p: p, const: true }); return; }
+    if (r.kind === "const") { tracked += p.usdValue; contributors.push({ p: p, const: true, underlying: p.underlying || p.symbol }); return; }
     if (r.kind === "llama") {
       var m = llama[r.key.toLowerCase()];
       if (!m || !Object.keys(m).length) { untracked += p.usdValue; untrackedPositions.push({ symbol: p.symbol, venue: p.venue, usdValue: p.usdValue, why: "no DefiLlama history" }); return; }
-      tracked += p.usdValue; contributors.push({ p: p, store: llama, id: r.key.toLowerCase() });
+      tracked += p.usdValue; contributors.push({ p: p, store: llama, id: r.key.toLowerCase(), underlying: p.underlying || p.symbol });
       return;
     }
     if (r.kind === "yahoo") {
       var ym = yahoo[r.sym];
       if (!ym) { untracked += p.usdValue; untrackedPositions.push({ symbol: p.symbol, venue: p.venue, usdValue: p.usdValue, why: "no Yahoo history" }); return; }
-      tracked += p.usdValue; contributors.push({ p: p, store: yahoo, id: r.sym, fx: r.ccy !== "USD" ? r.ccy + "USD=X" : null });
+      tracked += p.usdValue; contributors.push({ p: p, store: yahoo, id: r.sym, fx: r.ccy !== "USD" ? r.ccy + "USD=X" : null, underlying: p.underlying || p.symbol });
     }
   });
+
+  // Per-underlying daily value, not just the portfolio total. Correlation and risk
+  // need each exposure's own series, and grouping by underlying rather than by
+  // position is what makes it meaningful: Tesla at a broker and tokenised Tesla on
+  // BNB Chain are one exposure, and correlating them with each other would only ever
+  // return 1.
+  var byUnderlying = {};
+  function addTo(key, day, amount) {
+    if (!key) return;
+    (byUnderlying[key] = byUnderlying[key] || {});
+    byUnderlying[key][day] = (byUnderlying[key][day] || 0) + amount;
+  }
 
   var series = grid.map(function (day) {
     var v = 0;
     contributors.forEach(function (c) {
       var p = c.p;
-      if (c.const) { v += p.usdValue; return; }
+      var u = c.underlying;
+      if (c.const) { v += p.usdValue; addTo(u, day, p.usdValue); return; }
       var px = priceAt(c.store[c.id], day, keysFor(c.store, c.id));
       if (px == null) return;
       // Some positions are carried in USD rather than token units: a perp is margin +
@@ -219,7 +237,8 @@ export async function buildHistory(positions, opts) {
       // token price produces nonsense, so scale today's value by the price ratio.
       if (p.kind === "perp" || (p.meta && p.meta.valuation === "ratio")) {
         var now = c.store[c.id][keysFor(c.store, c.id).slice(-1)[0]];
-        v += now ? p.usdValue * (px / now) : p.usdValue;
+        var scaled = now ? p.usdValue * (px / now) : p.usdValue;
+        v += scaled; addTo(u, day, scaled);
         return;
       }
       var amt = p.quantity * px;
@@ -229,10 +248,20 @@ export async function buildHistory(positions, opts) {
         if (rate == null) return;
         amt *= rate;
       }
-      v += amt;
+      v += amt; addTo(u, day, amt);
     });
     return { t: day * 1000, value: v };
   }).filter(function (pt) { return pt.value > 0; });
+
+  // Shape the per-underlying maps into aligned arrays on the same day grid.
+  var underlyingSeries = {};
+  Object.keys(byUnderlying).forEach(function (u) {
+    var m = byUnderlying[u];
+    var arr = grid.map(function (d) { return { t: d * 1000, value: m[d] == null ? null : m[d] }; });
+    // Drop exposures with too few observations to say anything about correlation.
+    var filled = arr.filter(function (x) { return x.value != null && x.value !== 0; }).length;
+    if (filled >= Math.max(10, grid.length * 0.6)) underlyingSeries[u] = arr;
+  });
 
   var totalLive = tracked + untracked;
   return {
@@ -241,6 +270,7 @@ export async function buildHistory(positions, opts) {
     days: days,
     series: series,
     problems: problems.slice(0, 20),
+    underlyingSeries: underlyingSeries,
     coverage: {
       trackedUsd: tracked,
       untrackedUsd: untracked,

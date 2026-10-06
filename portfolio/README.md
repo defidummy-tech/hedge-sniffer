@@ -11,6 +11,44 @@ node scripts/portfolio.mjs --json   # machine-readable
 Or the dashboard at `/portfolio` (`npm run dev`), which adds the analysis layer:
 a value chart, 24h moves, exposure breakdowns and concentration measures.
 
+## Analysis (`/portfolio/analysis`)
+
+Risk and correlation, measured over the history window across the largest exposures,
+grouped by what they are exposure *to* rather than where they are held.
+
+- **Correlation space** — assets embedded in 3D by correlation distance, rotatable.
+- **Correlation matrix** — red moves together, blue moves opposite, grey unrelated.
+- **Risk and return** — volatility (or drawdown) against period return, sized by weight.
+- **Drawdown** — how far below its running peak the portfolio sat each day.
+- **Exposures** — the same numbers as a table, readable without colour.
+
+**Diversification ratio** is the weighted-average volatility of the parts divided by the
+volatility of the whole. Above 1 means the mix is calmer than its components; the gap is
+what diversification is actually buying.
+
+**Return / risk** is deliberately not called a Sharpe ratio — no risk-free rate is
+subtracted.
+
+### Why one chart is 3D and the others are not
+
+3D distorts quantitative comparison: perspective shrinks the far side and nearer marks
+hide what is behind them, so a 3D bar or pie reads wrong by construction and rotating it
+does not help. None of the magnitude charts use it.
+
+The correlation space is the exception, because the data genuinely has three dimensions.
+Assets are positioned by correlation distance, and no flat projection of that structure
+is the correct one — clusters that appear merged from one angle separate from another,
+which is the thing rotation is for. Even there, size is encoded as the area of a
+flat disc rather than the volume of a solid, and is not scaled by depth, so position
+sizes stay comparable wherever a mark happens to sit.
+
+### A caveat that applies to all of it
+
+These are the risk characteristics of the portfolio **as it stands today**, measured by
+valuing current holdings at past prices. They describe what you are exposed to now,
+which is usually the more useful question — but they are not a record of how the
+portfolio actually performed, because they cannot know what you held at the time.
+
 ## Reading the dashboard
 
 **Portfolio value** has two lines, and they mean different things:

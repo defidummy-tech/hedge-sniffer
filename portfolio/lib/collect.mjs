@@ -10,6 +10,7 @@ import { collectKamino } from "./collectors/kamino.mjs";
 import { collectBitcoin } from "./collectors/bitcoin.mjs";
 import { collectEquities } from "./collectors/equities.mjs";
 import { enrich, groupBy, concentration } from "./categories.mjs";
+import { buildAnalytics } from "./analytics.mjs";
 import { buildHistory, build24hChange, attachChange } from "./history.mjs";
 import { record as recordSnapshot, measuredSeries } from "./snapshots.mjs";
 
@@ -115,12 +116,17 @@ export async function collectAll(opts) {
 
   var snap = summarize(positions, warnings, sources);
 
+  // Classify first. History groups its per-exposure series by `underlying`, which is
+  // assigned here — running it afterwards would silently fall back to raw symbols and
+  // split one exposure across the instruments that express it.
+  snap.positions = enrich(snap.positions);
+
   // Analytics are opt-out: they add a few seconds of upstream calls, and a failure in
   // any of them must not take the balances down with it.
   if (o.analytics !== false) {
     try {
       var changes = await build24hChange(snap.positions);
-      snap.positions = attachChange(snap.positions, changes);
+      snap.positions = attachChange(snap.positions, changes);  // preserves enriched fields
       var moved = snap.positions.filter(function (p) { return p.bucket === "ok" && p.change24hUsd != null; });
       snap.change24hUsd = moved.reduce(function (a, b) { return a + b.change24hUsd; }, 0);
       snap.change24hPct = snap.totalUsd ? (snap.change24hUsd / (snap.totalUsd - snap.change24hUsd)) * 100 : 0;
@@ -130,9 +136,12 @@ export async function collectAll(opts) {
 
     try { snap.history = await buildHistory(snap.positions, { days: o.historyDays || 90 }); }
     catch (e) { warnings.push("history failed: " + e.message); snap.history = null; }
+
+    try {
+      snap.analytics = buildAnalytics(snap, { days: o.historyDays || 90 });
+    } catch (e) { warnings.push("analytics failed: " + e.message); snap.analytics = null; }
   }
 
-  snap.positions = enrich(snap.positions);
   var ok = snap.positions.filter(function (p) { return p.bucket === "ok" && p.usdValue != null; });
   snap.byAssetClass = groupBy(ok, function (p) { return p.assetClass; });
   snap.byLiquidity  = groupBy(ok, function (p) { return p.liquidity; });
