@@ -280,6 +280,32 @@ Icons are generated, not committed as design assets:
 node scripts/make-icons.mjs
 ```
 
+## Checking the unpriced tail
+
+```bash
+node scripts/check-unpriced.mjs
+```
+
+Positions the tracker cannot price are excluded from net worth. That is the safe
+default, but it leaves holdings in limbo — dead, or merely missing a feed? This asks
+what each could actually be **sold** for: any DEX pair and its depth on-chain, and the
+live bid book on Hyperliquid.
+
+Worth re-running after a token migration, since a token moving to a new contract looks
+identical to one going to zero.
+
+### Quoted price is an opinion; the bid is a fact
+
+Hyperliquid spot balances are valued from their **order book**, not from `markPx`,
+because that field proved unreliable in both directions on HIP-1 tokens: one here
+marks at $11.59 against a real best bid of $0.0000002 — overstating by a factor of 58
+million — while another marks near zero yet has genuine bids hundreds of dollars deep.
+Taking marks at face value would have booked seven figures of value that cannot be sold
+for the price of a coffee, and simultaneously discarded real money.
+
+So a spot row shows what walking the live bids would actually pay, and says so in its
+flags. If the book cannot absorb the whole position, the row says that too.
+
 ## Keeping it current
 
 **Prices and on-chain balances** are fetched fresh on every collection — nothing is

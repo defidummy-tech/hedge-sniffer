@@ -34,6 +34,31 @@ function midsFor(dex) {
     .catch(function () { return {}; });
 }
 
+/**
+ * What a spot balance could actually be sold for, by walking the live bid book.
+ *
+ * HIP-1 spot tokens quote a `markPx` that is unreliable in BOTH directions: one token
+ * here marks at $11.59 against a real best bid of $0.0000002 (overstating by a factor
+ * of 58 million), while another marks near zero yet has genuine bids hundreds of
+ * dollars deep. A quote is an opinion; the bid is what someone will actually pay, so
+ * that is what gets counted.
+ */
+async function spotBookValue(pairName, qty) {
+  try {
+    var book = await info({ type: "l2Book", coin: pairName });
+    var bids = (book.levels && book.levels[0]) || [];
+    var rem = qty, got = 0;
+    for (var i = 0; i < bids.length; i++) {
+      var px = parseFloat(bids[i].px), sz = parseFloat(bids[i].sz);
+      var take = Math.min(rem, sz);
+      got += take * px; rem -= take;
+      if (rem <= 0) break;
+    }
+    // rem > 0 means the book could not absorb the whole position.
+    return { value: got, filled: qty - rem, bestBid: bids.length ? parseFloat(bids[0].px) : 0 };
+  } catch (e) { return null; }
+}
+
 export async function collectHyperliquid(wallet) {
   var addr = wallet.address;
   var out = [];
@@ -157,6 +182,21 @@ export async function collectHyperliquid(wallet) {
     if (rest[i].status === "rejected") warnings.push(n + " failed: " + rest[i].reason.message);
   });
 
+  // Map spot token -> its USDC pair, so unpriced balances can be valued off the book.
+  var spotMarket = {};
+  if (spot) {
+    try {
+      var sm = await info({ type: "spotMetaAndAssetCtxs" });
+      var toks = {};
+      (sm[0].tokens || []).forEach(function (t) { toks[t.index] = t; });
+      (sm[0].universe || []).forEach(function (u) {
+        var base = toks[u.tokens[0]], quote = toks[u.tokens[1]];
+        if (base && quote && quote.name === "USDC") spotMarket[base.name] = u.name;
+      });
+    } catch (e) { warnings.push("spot market list failed: " + e.message); }
+  }
+
+  var spotRows = [];
   if (spot) {
     (spot.balances || []).forEach(function (b) {
       var total = parseFloat(b.total || "0");
@@ -185,15 +225,38 @@ export async function collectHyperliquid(wallet) {
       }
       if (orderHold > 0.01) flags.push(orderHold.toFixed(2) + " reserved by open spot orders");
 
+      spotRows.push({ coin: b.coin, qty: qty, px: px, flags: flags,
+        meta: { hold: hold, spotTotal: total, perpCollateral: collateral, orderHold: orderHold } });
+    });
+
+    // Anything allMids could not price gets valued off its own order book.
+    for (var si = 0; si < spotRows.length; si++) {
+      var row = spotRows[si];
+      if (row.px != null || row.qty <= 0 || !spotMarket[row.coin]) continue;
+      var bk = await spotBookValue(spotMarket[row.coin], row.qty);
+      if (!bk || bk.value <= 0) continue;
+      row.bookValue = bk.value;
+      row.px = bk.value / row.qty;
+      row.flags = row.flags.concat([
+        "valued at what the bid book would actually pay, not the quoted mark",
+      ]);
+      if (bk.filled < row.qty * 0.999) {
+        row.flags.push("book could only absorb " + (bk.filled / row.qty * 100).toFixed(0) + "% of the position");
+      }
+    }
+
+    spotRows.forEach(function (row) {
       out.push(mkPosition({
-        id: "hl:spot:" + b.coin,
+        id: "hl:spot:" + row.coin,
         source: "hyperliquid", venue: "Hyperliquid (spot)", kind: "spot",
-        symbol: b.coin, name: null, quantity: qty,
-        price: px, usdValue: px == null ? null : qty * px,
-        bucket: px == null ? "unpriced" : "ok",
-        priceSource: px == null ? null : (/^USD/.test(b.coin) ? "assumed-stablecoin-1usd" : "hyperliquid:allMids"),
-        flags: flags,
-        meta: { hold: hold, spotTotal: total, perpCollateral: collateral, orderHold: orderHold },
+        symbol: row.coin, name: null, quantity: row.qty,
+        price: row.px, usdValue: row.px == null ? null : row.qty * row.px,
+        bucket: row.px == null ? "unpriced" : "ok",
+        priceSource: row.px == null ? null
+          : row.bookValue != null ? "hyperliquid:l2Book"
+          : (/^USD/.test(row.coin) ? "assumed-stablecoin-1usd" : "hyperliquid:allMids"),
+        flags: row.flags,
+        meta: row.meta,
       }));
     });
   }
