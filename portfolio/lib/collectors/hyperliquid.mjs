@@ -85,12 +85,14 @@ export async function collectHyperliquid(wallet) {
         name: bare + " perpetual" + (dex ? " (" + dex + " dex)" : ""),
         quantity: szi,
         price: mark,
-        // Margin + unrealized PnL is what the position is WORTH to the account.
-        // Notional would massively overstate a leveraged book.
-        usdValue: parseFloat(p.marginUsed || "0") + parseFloat(p.unrealizedPnl || "0"),
+        // marginUsed ALREADY reflects unrealized PnL — on a cross-margin account it
+        // is this position's share of account equity. Adding unrealizedPnl on top
+        // counts the same profit twice, which is exactly what this used to do.
+        // Reconciled against marginSummary.accountValue by the balancing row below.
+        usdValue: parseFloat(p.marginUsed || "0"),
         priceSource: "hyperliquid:allMids" + (dex ? ":" + dex : ""),
-        flags: ["value = margin + unrealized PnL, not notional ($" +
-          Math.round(parseFloat(p.positionValue || "0")).toLocaleString() + ")"],
+        flags: ["value = margin backing this position (PnL included), not its $" +
+          Math.round(parseFloat(p.positionValue || "0")).toLocaleString() + " notional"],
         meta: {
           dex: dex || "main",
           side: szi > 0 ? "long" : "short",
@@ -104,16 +106,30 @@ export async function collectHyperliquid(wallet) {
       }));
     });
 
-    // Collateral sitting idle in this dex's clearinghouse.
-    var free = parseFloat(state.withdrawable || "0");
-    if (free > 0.01) {
+    // Reconcile to the account's own equity figure.
+    //
+    // accountValue is what this clearinghouse is actually worth — what you would have
+    // if you closed everything and withdrew. Per-position marginUsed does not have to
+    // sum to it: the remainder is free collateral, or, when a position is underwater
+    // against maintenance, a shortfall. Booking that difference explicitly means the
+    // rows for a dex always add up to accountValue rather than drifting away from it.
+    var accountValue = parseFloat((state.marginSummary || {}).accountValue || "0");
+    var allocated = (state.assetPositions || []).reduce(function (a, ap) {
+      return parseFloat(ap.position.szi || "0") ? a + parseFloat(ap.position.marginUsed || "0") : a;
+    }, 0);
+    var residual = accountValue - allocated;
+    if (Math.abs(residual) > 0.01) {
+      var isFree = residual > 0;
       out.push(mkPosition({
         id: "hl:free:" + (dex || "main"),
         source: "hyperliquid", venue: label, kind: "spot",
-        symbol: "USDC", name: "Free collateral" + (dex ? " (" + dex + " dex)" : ""),
-        quantity: free, price: 1, usdValue: free,
+        symbol: "USDC",
+        name: (isFree ? "Free collateral" : "Equity shortfall vs margin") + (dex ? " (" + dex + " dex)" : ""),
+        quantity: residual, price: 1, usdValue: residual,
         priceSource: "hyperliquid:clearinghouseState",
-        meta: { dex: dex || "main" },
+        flags: isFree ? [] : ["account equity is below the margin locked in positions"],
+        meta: { dex: dex || "main", accountValue: accountValue, allocatedMargin: allocated,
+                withdrawable: parseFloat(state.withdrawable || "0") },
       }));
     }
   }
@@ -147,7 +163,8 @@ export async function collectHyperliquid(wallet) {
         price: px, usdValue: px == null ? null : total * px,
         bucket: px == null ? "unpriced" : "ok",
         priceSource: px == null ? null : (/^USD/.test(b.coin) ? "assumed-stablecoin-1usd" : "hyperliquid:allMids"),
-        flags: parseFloat(b.hold || "0") > 0 ? [b.hold + " held as open-order margin"] : [],
+        flags: parseFloat(b.hold || "0") > 0
+          ? [b.hold + " reserved by open spot orders (separate from the perp account)"] : [],
         meta: { hold: parseFloat(b.hold || "0") },
       }));
     });

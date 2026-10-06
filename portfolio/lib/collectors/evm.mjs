@@ -13,18 +13,21 @@ export var CHAINS = {
     label: "Ethereum",
     chain: mainnet, llama: "ethereum", native: "ETH", nativeKey: "coingecko:ethereum",
     scan: "https://eth.blockscout.com", etherscanChainId: 1,
+    tokenList: "https://tokens.coingecko.com/ethereum/all.json",
     rpcs: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://rpc.flashbots.net"],
   },
   base: {
     label: "Base",
     chain: base, llama: "base", native: "ETH", nativeKey: "coingecko:ethereum",
     scan: "https://base.blockscout.com", etherscanChainId: 8453,
+    tokenList: "https://tokens.coingecko.com/base/all.json",
     rpcs: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"],
   },
   arbitrum: {
     label: "Arbitrum",
     chain: arbitrum, llama: "arbitrum", native: "ETH", nativeKey: "coingecko:ethereum",
     scan: "https://arbitrum.blockscout.com", etherscanChainId: 42161,
+    tokenList: "https://tokens.coingecko.com/arbitrum-one/all.json",
     rpcs: ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org"],
   },
   hyperevm: {
@@ -191,47 +194,73 @@ async function discoverViaTokenList(key) {
   return out;
 }
 
-async function discoverTokens(key, addr, extraContracts, warnings) {
+async function discoverBlockscout(key, addr) {
   var c = CHAINS[key];
-  var candidates = [];
-
-  if (c.scan) {
-    var r = await fetch(c.scan + "/api/v2/addresses/" + addr + "/token-balances", { cache: "no-store" });
-    if (!r.ok) throw new Error(key + " token discovery HTTP " + r.status);
-    var j = await r.json();
-    candidates = (j || [])
+  if (!c.scan) return [];
+  var r = await fetch(c.scan + "/api/v2/addresses/" + addr + "/token-balances", { cache: "no-store" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  var j = await r.json();
+  return (j || [])
     .filter(function (t) { return t.token && t.token.type === "ERC-20"; })
     .map(function (t) {
+      var dec = parseInt(t.token.decimals || "18", 10);
       return {
         contract: String(t.token.address_hash || t.token.address || "").toLowerCase(),
         symbol: t.token.symbol || "?",
         name: t.token.name || null,
-        decimals: parseInt(t.token.decimals || "18", 10),
-        indexedQuantity: Number(t.value) / Math.pow(10, parseInt(t.token.decimals || "18", 10)),
+        decimals: dec,
+        indexedQuantity: Number(t.value) / Math.pow(10, dec),
       };
     })
-      .filter(function (t) { return t.indexedQuantity > 0 && t.contract; });
-  } else {
+    .filter(function (t) { return t.indexedQuantity > 0 && t.contract; });
+}
+
+/**
+ * Discovery is a chain of strategies, each tried until one yields candidates.
+ *
+ * Any single source can refuse: Blockscout's Base and Arbitrum instances began
+ * returning 403 to this client, which previously meant those chains contributed no
+ * ERC-20s at all — a silently smaller net worth behind one warning line. Whichever
+ * source answers, every balance is still confirmed on-chain below, so a strategy can
+ * only ever propose contracts to check, never assert a holding.
+ */
+async function discoverTokens(key, addr, extraContracts, warnings) {
+  var c = CHAINS[key];
+  var candidates = [];
+  var tried = [];
+
+  var strategies = [
+    { name: "explorer",   available: !!c.scan,
+      run: function () { return discoverBlockscout(key, addr); } },
+    { name: "etherscan",  available: !!(c.etherscanChainId && process.env.ETHERSCAN_API_KEY),
+      run: function () { return discoverViaEtherscan(key, addr); } },
+    { name: "token-list", available: !!c.tokenList,
+      run: function () { return discoverViaTokenList(key); } },
+  ];
+
+  var broke = false;
+  for (var i = 0; i < strategies.length; i++) {
+    var st = strategies[i];
+    if (!st.available) continue;
     try {
-      candidates = await discoverViaEtherscan(key, addr);
+      var got = await st.run();
+      tried.push(st.name + "=" + got.length);
+      if (got.length) { candidates = got; break; }
     } catch (e) {
-      // Falling back to the configured list is fine, but say so: a key that was set
-      // and then silently ignored looks identical to auto-discovery working.
-      if (warnings) warnings.push(key + " auto-discovery failed (" + e.message +
-        "); using the configured chainTokens list only");
-      candidates = [];
+      broke = true;
+      tried.push(st.name + "=failed(" + e.message + ")");
     }
-    // Only meaningful for chains Etherscan actually covers; HyperEVM has no chain id
-    // there, so silence is expected rather than a problem worth reporting.
-    if (!candidates.length && c.tokenList) {
-      try { candidates = await discoverViaTokenList(key); }
-      catch (e) { if (warnings) warnings.push(key + " token-list discovery failed: " + e.message); }
-    }
-    // Only worth reporting where auto-discovery was actually possible. A chain with no
-    // explorer, no Etherscan coverage and no token list is expected to be quiet.
-    var couldDiscover = (c.etherscanChainId && process.env.ETHERSCAN_API_KEY) || c.tokenList;
-    if (!candidates.length && couldDiscover && warnings) {
-      warnings.push(key + " auto-discovery found nothing; using the configured chainTokens list only");
+  }
+
+  // Warn only when something is actually wrong — a source erroring, or nothing found.
+  // A clean fall-through to the next strategy is normal operation on chains with no
+  // explorer, and reporting it every run would train the reader to ignore warnings.
+  if (warnings) {
+    if (!candidates.length && strategies.some(function (x) { return x.available; })) {
+      warnings.push(key + " token discovery found nothing [" + tried.join(", ") +
+        "] - only the configured chainTokens will be checked");
+    } else if (broke) {
+      warnings.push(key + " token discovery fell back [" + tried.join(", ") + "]");
     }
   }
 
