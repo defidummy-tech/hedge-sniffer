@@ -46,6 +46,7 @@ var SYMBOL_SERIES = {
   TSLA:   { kind: "yahoo", sym: "TSLA",  ccy: "USD" },
   SILVER: { kind: "yahoo", sym: "SI=F",  ccy: "USD" },
   COPPER: { kind: "yahoo", sym: "HG=F",  ccy: "USD" },
+  BRENTOIL: { kind: "yahoo", sym: "BZ=F", ccy: "USD" },
   BTC:    { kind: "llama", key: "coingecko:bitcoin" },
   ETH:    { kind: "llama", key: "coingecko:ethereum" },
   HYPE:   { kind: "llama", key: "coingecko:hyperliquid" },

@@ -14,6 +14,7 @@ type Position = {
   bucket: string; flags: string[]; priceSource: string | null;
   meta: Record<string, any>;
   assetClass: string; liquidity: string; sector: string; region: string; underlying: string;
+  account: string;
   change24hPct: number | null; change24hUsd: number | null;
 };
 type Snapshot = {
@@ -23,6 +24,7 @@ type Snapshot = {
   byAssetClass: Record<string, number>; byLiquidity: Record<string, number>;
   bySector: Record<string, number>; byRegion: Record<string, number>;
   byUnderlying: Record<string, number>;
+  byAccount: Record<string, number>;
   concentration: { hhi: number; effectiveHoldings: number; top1Pct: number; top5Pct: number };
   change24hUsd?: number; change24hPct?: number; change24hCoveragePct?: number;
   history?: { basis: string; note: string; days: number; series: { t: number; value: number }[];
@@ -125,7 +127,9 @@ export default function PortfolioPage() {
     if (groupMode === "none") return [{ key: "", rows: rows }];
     var g: Record<string, Position[]> = {};
     rows.forEach(function (p) {
-      var k = groupMode === "venue" ? p.venue : groupMode === "class" ? p.assetClass : p.liquidity;
+      var k = groupMode === "venue" ? p.venue
+            : groupMode === "class" ? p.assetClass
+            : groupMode === "account" ? p.account : p.liquidity;
       (g[k] = g[k] || []).push(p);
     });
     return Object.entries(g).map(function (e) { return { key: e[0], rows: e[1] }; })
@@ -289,16 +293,18 @@ export default function PortfolioPage() {
 
             <Card title="Exposure breakdown"
               right={<Segmented value={breakdown} onChange={setBreakdown} options={[
-                { k: "underlying", label: "Underlying" }, { k: "venue", label: "Venue" },
-                { k: "sector", label: "Sector" }, { k: "liquidity", label: "Liquidity" },
+                { k: "underlying", label: "Underlying" }, { k: "account", label: "Account" },
+                { k: "venue", label: "Venue" }, { k: "sector", label: "Sector" },
               ]} />}
               subtitle={breakdown === "underlying"
                 ? "The same bet can sit in three places at once — a broker, a token and a perp. Grouped here, it reads as one."
+                : breakdown === "account"
+                ? "Which wallet or brokerage each holding sits in."
                 : undefined}>
               <Bars limit={11} data={entries(
                 breakdown === "underlying" ? snap.byUnderlying :
-                breakdown === "venue" ? snap.byVenue :
-                breakdown === "sector" ? snap.bySector : snap.byLiquidity
+                breakdown === "account" ? snap.byAccount :
+                breakdown === "venue" ? snap.byVenue : snap.bySector
               )} />
             </Card>
           </div>
@@ -396,8 +402,8 @@ export default function PortfolioPage() {
                 <div style={{ marginLeft: "auto", display: "flex", gap: 10, alignItems: "center" }}>
                   <span style={{ fontSize: 11, color: INK3 }}>group</span>
                   <Segmented value={groupMode} onChange={setGroupMode} options={[
-                    { k: "none", label: "Flat" }, { k: "class", label: "Class" },
-                    { k: "venue", label: "Venue" }, { k: "liq", label: "Liquidity" },
+                    { k: "none", label: "Flat" }, { k: "account", label: "Account" },
+                    { k: "class", label: "Class" }, { k: "venue", label: "Venue" },
                   ]} />
                   <span style={{ fontSize: 11, color: INK3 }}>sort</span>
                   <Segmented value={sortKey} onChange={setSortKey} options={[

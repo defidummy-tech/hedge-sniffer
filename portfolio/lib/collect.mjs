@@ -59,28 +59,28 @@ export async function collectAll(opts) {
 
   var jobs = [];
   (wallets.wallets || []).forEach(function (w) {
-    if (w.kind === "hyperliquid") jobs.push({ name: w.id, run: function () { return collectHyperliquid(w, copts); } });
-    else if (w.kind === "evm")    jobs.push({ name: w.id, run: function () { return collectEvm(w, copts); } });
-    else if (w.kind === "bitcoin")jobs.push({ name: w.id, run: function () { return collectBitcoin(w, copts); } });
+    if (w.kind === "hyperliquid") jobs.push({ name: w.id, account: w, run: function () { return collectHyperliquid(w, copts); } });
+    else if (w.kind === "evm")    jobs.push({ name: w.id, account: w, run: function () { return collectEvm(w, copts); } });
+    else if (w.kind === "bitcoin")jobs.push({ name: w.id, account: w, run: function () { return collectBitcoin(w, copts); } });
     else if (w.kind === "solana") {
-      jobs.push({ name: w.id, run: function () { return collectSolana(w, copts); } });
+      jobs.push({ name: w.id, account: w, run: function () { return collectSolana(w, copts); } });
       // Farm deposits live in program accounts, not token accounts, so they need
       // their own scan — staked RAY is invisible to a wallet balance read.
-      if (w.scanRaydium) jobs.push({ name: w.id + ":raydium", run: function () { return collectRaydium(w, copts); } });
+      if (w.scanRaydium) jobs.push({ name: w.id + ":raydium", account: w, run: function () { return collectRaydium(w, copts); } });
       // Kamino obligations are program accounts, not tokens — another separate scan.
-      if (w.scanKamino) jobs.push({ name: w.id + ":kamino", run: function () { return collectKamino(w, copts); } });
+      if (w.scanKamino) jobs.push({ name: w.id + ":kamino", account: w, run: function () { return collectKamino(w, copts); } });
     }
   });
   (wallets.protocols || []).forEach(function (p) {
     var w = (wallets.wallets || []).find(function (x) { return x.id === p.wallet; });
     if (!w) { return; }
     if (p.kind === "venice-staking-v2") {
-      jobs.push({ name: p.id, run: function () { return collectVeniceStaking(p, w); } });
+      jobs.push({ name: p.id, account: w, run: function () { return collectVeniceStaking(p, w); } });
     } else if (p.kind === "thirdweb-unbonding-staking") {
-      jobs.push({ name: p.id, run: function () { return collectUnbondingStaking(p, w); } });
+      jobs.push({ name: p.id, account: w, run: function () { return collectUnbondingStaking(p, w); } });
     }
   });
-  jobs.push({ name: "equities", run: function () { return collectEquities(equities); } });
+  jobs.push({ name: "equities", run: function () { return collectEquities(equities); } });  // account comes from each broker
 
   var settled = await Promise.allSettled(jobs.map(function (j) { return j.run(); }));
 
@@ -90,9 +90,23 @@ export async function collectAll(opts) {
   settled.forEach(function (res, i) {
     var name = jobs[i].name;
     if (res.status === "fulfilled") {
-      positions = positions.concat(res.value.positions);
+      // Namespace ids per account and record which one a row came from. Without this
+      // two wallets holding the same asset on the same venue produce identical ids —
+      // the rows still sum correctly, but nothing can tell them apart afterwards.
+      var acct = jobs[i].account;
+      var rows = res.value.positions.map(function (p) {
+        // Broker holdings already name their account in the venue; reusing it keeps
+        // each brokerage separate rather than collapsing them into one bucket.
+        if (!acct) return Object.assign({}, p, { account: p.venue });
+        return Object.assign({}, p, {
+          id: acct.id + "/" + p.id,
+          account: acct.label || acct.id,
+          meta: Object.assign({}, p.meta, { walletId: acct.id, walletAddress: acct.address }),
+        });
+      });
+      positions = positions.concat(rows);
       (res.value.warnings || []).forEach(function (w) { warnings.push(name + ": " + w); });
-      sources.push({ name: name, ok: true, count: res.value.positions.length, partial: (res.value.warnings || []).length > 0 });
+      sources.push({ name: name, ok: true, count: rows.length, partial: (res.value.warnings || []).length > 0 });
     } else {
       warnings.push(name + ": COLLECTOR FAILED - " + res.reason.message);
       sources.push({ name: name, ok: false, count: 0, error: res.reason.message });
@@ -125,6 +139,7 @@ export async function collectAll(opts) {
   snap.bySector     = groupBy(ok.filter(function (p) { return p.kind !== "debt"; }), function (p) { return p.sector; });
   snap.byRegion     = groupBy(ok, function (p) { return p.region; });
   snap.byUnderlying = groupBy(ok, function (p) { return p.underlying; });
+  snap.byAccount    = groupBy(ok, function (p) { return p.account || "Unassigned"; });
   snap.concentration = concentration(ok);
 
   if (o.recordSnapshot !== false) {

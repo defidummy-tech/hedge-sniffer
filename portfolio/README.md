@@ -93,7 +93,14 @@ Everything lives in `portfolio/config/` (all three are gitignored):
   "kind": "evm", "chains": ["ethereum", "base", "arbitrum"] }
 ```
 
-`kind` is one of `evm`, `solana`, `bitcoin`, `hyperliquid`.
+`kind` is one of `evm`, `solana`, `bitcoin`, `hyperliquid`. One address can appear
+under several entries — a Hyperliquid account and an EVM wallet are different
+`kind`s and are collected separately.
+
+Every position is namespaced by the wallet it came from and tagged with that
+wallet's `label`, so two accounts holding the same asset on the same venue stay
+distinct rather than silently merging. `label` is what the dashboard's Account
+breakdown and grouping show, so make it something you will recognise.
 
 ### Adding a staked asset the tracker doesn't know
 

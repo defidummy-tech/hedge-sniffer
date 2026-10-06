@@ -38,6 +38,7 @@ var EQUITY_META = {
   METAX: ["Technology",       "US",     "Meta"],
   SILVER:["Commodity",        "Global", "Silver"],
   COPPER:["Commodity",        "Global", "Copper"],
+  BRENTOIL:["Commodity",      "Global", "Brent crude"],
   XAUT0: ["Commodity",        "Global", "Gold"],
 };
 
