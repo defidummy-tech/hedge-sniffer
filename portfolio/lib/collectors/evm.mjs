@@ -260,7 +260,11 @@ async function discoverTokens(key, addr, extraContracts, warnings) {
       warnings.push(key + " token discovery found nothing [" + tried.join(", ") +
         "] - only the configured chainTokens will be checked");
     } else if (broke) {
-      warnings.push(key + " token discovery fell back [" + tried.join(", ") + "]");
+      var usedList = /token-list=\d/.test(tried[tried.length - 1] || "");
+      warnings.push(key + " token discovery fell back [" + tried.join(", ") + "]" +
+        (usedList
+          ? " - a token list only finds LISTED tokens, so anything obscure on this chain is invisible unless named in chainTokens"
+          : ""));
     }
   }
 

@@ -366,6 +366,24 @@ key is set and the chain is covered → public token list → the explicit `chai
 entries. Whatever the source, every candidate balance is confirmed with an on-chain
 `balanceOf`, so a bad or stale candidate drops out instead of inventing a holding.
 
+### When the warnings say "fell back"
+
+Those are informational, not failures — but they are not all equally harmless.
+
+Blockscout's Base and Arbitrum instances now sit behind Cloudflare and answer a plain
+request with a challenge page, which surfaces as HTTP 403. Nothing is broken on your
+side and the data still exists; a scripted fetch simply cannot pass a JS challenge.
+
+- **Falling back to Etherscan is complete.** It enumerates what the address actually
+  touched, so coverage is as good as the explorer's.
+- **Falling back to a token list is NOT complete.** A list can only propose tokens that
+  are *on* it. Anything obscure is invisible — and invisible is worse than unpriced,
+  because an unpriced holding at least appears somewhere you might notice it.
+
+That gap is real: a token held on Base here is absent from CoinGecko's list and was
+being missed entirely until it was named in `chainTokens`. If you buy something
+obscure on a chain whose warning mentions `token-list`, add its contract there.
+
 ## Price sources
 
 | Asset class | Source | Key needed |
