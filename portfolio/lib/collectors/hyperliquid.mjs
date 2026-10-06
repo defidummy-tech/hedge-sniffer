@@ -59,6 +59,11 @@ export async function collectHyperliquid(wallet) {
     }
   }));
 
+  // Running total of perp equity across all dexes. Needed below: perp collateral is
+  // locked inside the SPOT account rather than transferred out of it, so the spot USDC
+  // balance already contains the money the perp accounts are made of.
+  var perpEquityTotal = 0;
+
   for (var i = 0; i < dexStates.length; i++) {
     var dex = dexStates[i].dex;
     if (dexStates[i].error) {
@@ -114,6 +119,7 @@ export async function collectHyperliquid(wallet) {
     // against maintenance, a shortfall. Booking that difference explicitly means the
     // rows for a dex always add up to accountValue rather than drifting away from it.
     var accountValue = parseFloat((state.marginSummary || {}).accountValue || "0");
+    perpEquityTotal += accountValue;
     var allocated = (state.assetPositions || []).reduce(function (a, ap) {
       return parseFloat(ap.position.szi || "0") ? a + parseFloat(ap.position.marginUsed || "0") : a;
     }, 0);
@@ -155,17 +161,39 @@ export async function collectHyperliquid(wallet) {
     (spot.balances || []).forEach(function (b) {
       var total = parseFloat(b.total || "0");
       if (total <= 0) return;
+      var hold = parseFloat(b.hold || "0");
       var px = /^USD/.test(b.coin) ? 1 : parseFloat(mainMids[b.coin] || mainMids["@" + b.coin] || "0") || null;
+
+      // Perp collateral never leaves the spot account on this venue — it is held
+      // there, so spot USDC "total" already contains the money each perp
+      // clearinghouse is made of. Counting the full spot balance alongside the perp
+      // accountValues books the same dollars twice. The portion of the hold that the
+      // perp accounts explain is therefore netted out here; any remainder is a
+      // genuine order reservation and still belongs in the total, since USDC resting
+      // in an unfilled order is still yours and is counted nowhere else.
+      var qty = total;
+      var collateral = 0;
+      if (b.coin === "USDC" && hold > 0 && perpEquityTotal > 0) {
+        collateral = Math.min(hold, perpEquityTotal);
+        qty = total - collateral;
+      }
+      var orderHold = hold - collateral;
+
+      var flags = [];
+      if (collateral > 0) {
+        flags.push(collateral.toFixed(2) + " is perp collateral, counted under the perp accounts instead");
+      }
+      if (orderHold > 0.01) flags.push(orderHold.toFixed(2) + " reserved by open spot orders");
+
       out.push(mkPosition({
         id: "hl:spot:" + b.coin,
         source: "hyperliquid", venue: "Hyperliquid (spot)", kind: "spot",
-        symbol: b.coin, name: null, quantity: total,
-        price: px, usdValue: px == null ? null : total * px,
+        symbol: b.coin, name: null, quantity: qty,
+        price: px, usdValue: px == null ? null : qty * px,
         bucket: px == null ? "unpriced" : "ok",
         priceSource: px == null ? null : (/^USD/.test(b.coin) ? "assumed-stablecoin-1usd" : "hyperliquid:allMids"),
-        flags: parseFloat(b.hold || "0") > 0
-          ? [b.hold + " reserved by open spot orders (separate from the perp account)"] : [],
-        meta: { hold: parseFloat(b.hold || "0") },
+        flags: flags,
+        meta: { hold: hold, spotTotal: total, perpCollateral: collateral, orderHold: orderHold },
       }));
     });
   }
