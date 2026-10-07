@@ -16,6 +16,11 @@ a value chart, 24h moves, exposure breakdowns and concentration measures.
 Risk and correlation, measured over the history window across the largest exposures,
 grouped by what they are exposure *to* rather than where they are held.
 
+- **Value and P&L over time** — a rotatable 3D ridgeline, one ridge per holding across
+  the window. Three modes: **Value** (dollars, so big positions dominate — which is the
+  point), **P&L** (gain or loss against the window start, losses below the floor plane),
+  and **% change** (which puts a small holding and a large one on the same footing).
+  Drag to rotate, scroll to zoom, shift-drag to pan, hover a bar for its exact figure.
 - **Correlation space** — assets embedded in 3D by correlation distance, rotatable.
 - **Correlation matrix** — red moves together, blue moves opposite, grey unrelated.
 - **Risk and return** — volatility (or drawdown) against period return, sized by weight.
@@ -35,7 +40,13 @@ subtracted.
 hide what is behind them, so a 3D bar or pie reads wrong by construction and rotating it
 does not help. None of the magnitude charts use it.
 
-The correlation space is the exception, because the data genuinely has three dimensions.
+Two charts here are the exception, because their data genuinely has three dimensions.
+The ridgeline is asset x time x value — every holding has its own curve through the
+same days — so rotating it shows which positions carry the mass, when moves happened,
+and which ridges share a silhouette. It is for **shape and timing**; precise magnitudes
+belong to the table, and the chart says so under itself.
+
+The correlation space is the other, because the data genuinely has three dimensions.
 Assets are positioned by correlation distance, and no flat projection of that structure
 is the correct one — clusters that appear merged from one angle separate from another,
 which is the thing rotation is for. Even there, size is encoded as the area of a

@@ -9,6 +9,7 @@ import {
   usd, compact, pct,
 } from "../viz";
 import { CorrelationSpace, CorrelationMatrix } from "./viz3d";
+import { Terrain } from "./terrain";
 
 type Asset = {
   label: string; weightUsd: number; weightPct: number;
@@ -31,6 +32,7 @@ type Analytics = {
 type Snap = {
   generatedAt: string; totalUsd: number;
   analytics: Analytics | null;
+  history?: { days: number; underlyingSeries: Record<string, { t: number; value: number | null }[]> } | null;
   positions: { underlying: string; assetClass: string; bucket: string; usdValue: number | null }[];
   error?: string;
 };
@@ -61,6 +63,7 @@ export default function AnalysisPage() {
   var [err, setErr] = useState<string | null>(null);
   var [loading, setLoading] = useState(true);
   var [scatterX, setScatterX] = useState("vol");
+  var [terrainMode, setTerrainMode] = useState<"value" | "pnl" | "pct">("value");
 
   function load(refresh?: boolean) {
     setLoading(true); setErr(null);
@@ -130,6 +133,29 @@ export default function AnalysisPage() {
     };
   }, [a, scatterX]);
 
+  // Ridges for the 3D terrain: the largest exposures, ordered so the biggest sits at
+  // the back and does not hide the rest behind it.
+  var terrain = useMemo(function () {
+    if (!a || !snap || !snap.history || !snap.history.underlyingSeries) return null;
+    var us = snap.history.underlyingSeries;
+    var picked = a.assets
+      .filter(function (x) { return us[x.label]; })
+      .slice(0, 14)
+      .sort(function (x, y) { return Math.abs(y.weightUsd) - Math.abs(x.weightUsd); });
+    if (!picked.length) return null;
+    var days = us[picked[0].label].map(function (p) { return p.t; });
+    return {
+      days: days,
+      ridges: picked.map(function (x) {
+        return {
+          label: x.label,
+          color: classColor(classOf[x.label] || ""),
+          points: us[x.label].map(function (p) { return p.value; }),
+        };
+      }),
+    };
+  }, [a, snap, classOf]);
+
   var BG = "#06090f";
 
   return (
@@ -177,6 +203,22 @@ export default function AnalysisPage() {
             <Stat label="Return / risk" value={a.portfolio.returnOverVol == null ? "—" : a.portfolio.returnOverVol.toFixed(2)}
               sub="annualised, no risk-free rate" hint="Not a Sharpe ratio — no risk-free rate is subtracted" />
           </div>
+
+          {terrain && (
+            <div style={{ marginBottom: 14 }}>
+              <Card title="Value and P&L over time"
+                right={<Segmented value={terrainMode} onChange={function (k) { setTerrainMode(k as any); }} options={[
+                  { k: "value", label: "Value" }, { k: "pnl", label: "P&L" }, { k: "pct", label: "% change" },
+                ]} />}
+                subtitle={terrainMode === "value"
+                  ? "Each ridge is one holding's dollar value across the window. Height is money, so the big positions dominate — which is the point of this view."
+                  : terrainMode === "pnl"
+                  ? "Gain or loss against the start of the window, in dollars. Bars below the floor are losses. Big positions still dominate, because a percent of a large holding is more money."
+                  : "Percentage change from the start, which puts a small holding and a large one on the same footing — the view for spotting movers regardless of size."}>
+                <Terrain ridges={terrain.ridges} days={terrain.days} mode={terrainMode} height={470} />
+              </Card>
+            </div>
+          )}
 
           <div style={{ marginBottom: 14 }}>
             <Card title="Correlation space"
