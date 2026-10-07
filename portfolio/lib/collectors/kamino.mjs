@@ -38,12 +38,18 @@ async function jget(url) {
 }
 
 export async function collectKamino(wallet) {
+  // Set wherever a fetch failure costs us positions. A collector that catches its
+  // own errors and returns an empty list is indistinguishable from "you own
+  // nothing here", which is how a total can silently shrink while reporting
+  // itself complete.
+  var lostData = false;
+
   var positions = [];
   var warnings = [];
 
   var markets;
   try { markets = await jget(API + "/kamino-market"); }
-  catch (e) { return { positions: positions, warnings: ["Kamino market list failed: " + e.message] }; }
+  catch (e) { return { positions: positions, warnings: ["Kamino market list failed: " + e.message], lostData: true }; }
 
   for (var m = 0; m < markets.length; m++) {
     var market = markets[m];
@@ -59,7 +65,7 @@ export async function collectKamino(wallet) {
         if (r.reserve) reserveSymbol[r.reserve] = r.liquidityToken || null;
       });
     } catch (e) {
-      warnings.push("Kamino " + market.name + " failed: " + e.message);
+      lostData = true; warnings.push("Kamino " + market.name + " failed: " + e.message);
       continue;
     }
 
@@ -105,5 +111,5 @@ export async function collectKamino(wallet) {
     });
   }
 
-  return { positions: positions, warnings: warnings };
+  return { positions: positions, warnings: warnings, lostData: lostData };
 }

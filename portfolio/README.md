@@ -53,6 +53,17 @@ which is the thing rotation is for. Even there, size is encoded as the area of a
 flat disc rather than the volume of a solid, and is not scaled by depth, so position
 sizes stay comparable wherever a mark happens to sit.
 
+### Not every holding appears here
+
+The correlation matrix, the ridgeline and the exposures table all show the **largest
+exposures, not all of them** — a matrix of fifty names is unreadable, and a ridgeline of
+fifty ridges is a hairball. The page states how many it is showing, what share of value
+that covers, and how many it left out; hover that figure for the list.
+
+If something you expect is missing it is almost always the ranking cap, not a bug. Two
+other reasons are possible: an exposure below $50, or one without enough overlapping
+price history to correlate against anything.
+
 ### A caveat that applies to all of it
 
 These are the risk characteristics of the portfolio **as it stands today**, measured by

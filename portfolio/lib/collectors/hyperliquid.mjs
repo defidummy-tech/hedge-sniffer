@@ -60,13 +60,19 @@ async function spotBookValue(pairName, qty) {
 }
 
 export async function collectHyperliquid(wallet) {
+  // Set wherever a fetch failure costs us positions. A collector that catches its
+  // own errors and returns an empty list is indistinguishable from "you own
+  // nothing here", which is how a total can silently shrink while reporting
+  // itself complete.
+  var lostData = false;
+
   var addr = wallet.address;
   var out = [];
   var warnings = [];
 
   var dexNames = [""];
   try { dexNames = await listDexes(); }
-  catch (e) { warnings.push("perpDexs list failed, main dex only: " + e.message); }
+  catch (e) { lostData = true; warnings.push("perpDexs list failed, main dex only: " + e.message); }
 
   // --- Perps, per dex ---
   // Fanned out rather than looped: there are ~11 builder dexes and a serial walk adds
@@ -92,7 +98,7 @@ export async function collectHyperliquid(wallet) {
   for (var i = 0; i < dexStates.length; i++) {
     var dex = dexStates[i].dex;
     if (dexStates[i].error) {
-      warnings.push("dex " + (dex || "main") + " state failed: " + dexStates[i].error);
+      lostData = true; warnings.push("dex " + (dex || "main") + " state failed: " + dexStates[i].error);
       continue;
     }
     var state = dexStates[i].state;
@@ -179,7 +185,10 @@ export async function collectHyperliquid(wallet) {
   var vaults = rest[3].status === "fulfilled" ? rest[3].value : null;
   var mainMids = rest[4].status === "fulfilled" ? rest[4].value : {};
   ["spot", "delegations", "delegatorSummary", "vaultEquities"].forEach(function (n, i) {
-    if (rest[i].status === "rejected") warnings.push(n + " failed: " + rest[i].reason.message);
+    if (rest[i].status === "rejected") {
+      lostData = true;
+      warnings.push(n + " failed: " + rest[i].reason.message);
+    }
   });
 
   // Map spot token -> its USDC pair, so unpriced balances can be valued off the book.
@@ -193,7 +202,7 @@ export async function collectHyperliquid(wallet) {
         var base = toks[u.tokens[0]], quote = toks[u.tokens[1]];
         if (base && quote && quote.name === "USDC") spotMarket[base.name] = u.name;
       });
-    } catch (e) { warnings.push("spot market list failed: " + e.message); }
+    } catch (e) { lostData = true; warnings.push("spot market list failed: " + e.message); }
   }
 
   var spotRows = [];
@@ -309,5 +318,5 @@ export async function collectHyperliquid(wallet) {
     }));
   }
 
-  return { positions: out, warnings: warnings };
+  return { positions: out, warnings: warnings, lostData: lostData };
 }

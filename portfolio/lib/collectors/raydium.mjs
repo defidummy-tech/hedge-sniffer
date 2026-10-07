@@ -60,6 +60,12 @@ function b58(buf) {
 }
 
 export async function collectRaydium(wallet, opts) {
+  // Set wherever a fetch failure costs us positions. A collector that catches its
+  // own errors and returns an empty list is indistinguishable from "you own
+  // nothing here", which is how a total can silently shrink while reporting
+  // itself complete.
+  var lostData = false;
+
   var o = opts || {};
   var endpoint = o.solanaRpc || process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com";
   var positions = [];
@@ -82,15 +88,15 @@ export async function collectRaydium(wallet, opts) {
         found.push({ farm: farm.label, ledger: a.pubkey, poolId: poolId, raw: raw });
       });
     } catch (e) {
-      warnings.push(farm.label + " scan failed: " + e.message);
+      lostData = true; warnings.push(farm.label + " scan failed: " + e.message);
     }
   }
 
-  if (!found.length) return { positions: positions, warnings: warnings };
+  if (!found.length) return { positions: positions, warnings: warnings, lostData: lostData };
 
   var prices = {};
   try { prices = await llamaPrices(["solana:" + RAY_MINT]); }
-  catch (e) { warnings.push("RAY price lookup failed: " + e.message); }
+  catch (e) { lostData = true; warnings.push("RAY price lookup failed: " + e.message); }
   var rayPr = prices["solana:" + RAY_MINT.toLowerCase()] || prices["solana:" + RAY_MINT];
 
   found.forEach(function (f) {
@@ -120,5 +126,5 @@ export async function collectRaydium(wallet, opts) {
     }
   });
 
-  return { positions: positions, warnings: warnings };
+  return { positions: positions, warnings: warnings, lostData: lostData };
 }

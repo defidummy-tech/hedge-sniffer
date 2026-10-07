@@ -15,6 +15,12 @@ import { yahooQuote, fxToUsd } from "../prices.mjs";
 var DRIFT_WARN_PCT = 20;
 
 export async function collectEquities(cfg) {
+  // Set wherever a fetch failure costs us positions. A collector that catches its
+  // own errors and returns an empty list is indistinguishable from "you own
+  // nothing here", which is how a total can silently shrink while reporting
+  // itself complete.
+  var lostData = false;
+
   var positions = [];
   var warnings = [];
   var accounts = (cfg && cfg.accounts) || [];
@@ -47,7 +53,7 @@ export async function collectEquities(cfg) {
         if (rate !== 1) flags.push("converted " + ccy + "->USD at " + rate);
       } catch (e) {
         flags.push("price lookup failed: " + e.message);
-        warnings.push(acct.id + "/" + hold.symbol + ": " + e.message);
+        lostData = true; warnings.push(acct.id + "/" + hold.symbol + ": " + e.message);
       }
 
       positions.push(mkPosition({
@@ -68,5 +74,5 @@ export async function collectEquities(cfg) {
       }));
     }
   }
-  return { positions: positions, warnings: warnings };
+  return { positions: positions, warnings: warnings, lostData: lostData };
 }

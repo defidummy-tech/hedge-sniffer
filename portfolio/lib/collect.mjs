@@ -107,7 +107,14 @@ export async function collectAll(opts) {
       });
       positions = positions.concat(rows);
       (res.value.warnings || []).forEach(function (w) { warnings.push(name + ": " + w); });
-      sources.push({ name: name, ok: true, count: rows.length, partial: (res.value.warnings || []).length > 0 });
+      // `ok` means the collector ran. `lostData` means it ran but could not fetch
+      // something it needed, so its contribution is short by an unknown amount — which
+      // matters far more to the total than whether it threw.
+      sources.push({
+        name: name, ok: true, count: rows.length,
+        partial: (res.value.warnings || []).length > 0,
+        lostData: !!res.value.lostData,
+      });
     } else {
       warnings.push(name + ": COLLECTOR FAILED - " + res.reason.message);
       sources.push({ name: name, ok: false, count: 0, error: res.reason.message });
@@ -178,11 +185,16 @@ export function summarize(positions, warnings, sources) {
   // the headline number is the thing that is wrong, so incompleteness is reported as a
   // first-class property of the snapshot and shown next to the total itself.
   var failed = (sources || []).filter(function (s) { return !s.ok; });
+  var degraded = (sources || []).filter(function (s) { return s.ok && s.lostData; });
 
   return {
     generatedAt: new Date().toISOString(),
-    incomplete: failed.length > 0,
-    failedSources: failed.map(function (s) { return s.name; }),
+    // Either condition makes the total too low by an unknown amount: a collector that
+    // threw contributed nothing, and one that lost a fetch contributed less than it
+    // should have. Both must discredit the headline figure.
+    incomplete: failed.length > 0 || degraded.length > 0,
+    failedSources: failed.map(function (s) { return s.name; })
+      .concat(degraded.map(function (s) { return s.name + " (partial)"; })),
     // The headline number counts ONLY `ok` positions. Dust, spam, unpriced and
     // unverified each get their own subtotal so nothing is hidden and nothing
     // questionable is smuggled into the total.

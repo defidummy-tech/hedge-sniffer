@@ -19,6 +19,8 @@ type Asset = {
 type Analytics = {
   basis: string; note: string; days: number;
   names: string[]; matrix: (number | null)[][];
+  coverage?: { shownCount: number; totalCount: number; shownPct: number;
+               omitted: { label: string; weightUsd: number }[]; omittedUsd: number };
   assets: Asset[];
   embedding: { label: string; x: number; y: number; z: number }[];
   portfolio: {
@@ -140,7 +142,7 @@ export default function AnalysisPage() {
     var us = snap.history.underlyingSeries;
     var picked = a.assets
       .filter(function (x) { return us[x.label]; })
-      .slice(0, 14)
+      .slice(0, 18)
       .sort(function (x, y) { return Math.abs(y.weightUsd) - Math.abs(x.weightUsd); });
     if (!picked.length) return null;
     var days = us[picked[0].label].map(function (p) { return p.t; });
@@ -183,8 +185,22 @@ export default function AnalysisPage() {
       {a && (
         <>
           <p style={{ fontSize: 11.5, color: INK3, marginBottom: 16, maxWidth: 820, lineHeight: 1.6 }}>
-            {a.note} Measured over {a.days} days across the {a.names.length} largest exposures,
-            grouped by what they are exposure <em>to</em> rather than where they are held.
+            {a.note} Measured over {a.days} days, grouped by what each holding is exposure
+            <em> to</em> rather than where it is held.
+            {a.coverage && (
+              <>
+                {" "}Showing the <strong style={{ color: INK2 }}>{a.coverage.shownCount} largest
+                of {a.coverage.totalCount}</strong> exposures — {a.coverage.shownPct.toFixed(0)}% of
+                portfolio value. A correlation matrix of every holding is unreadable, so the
+                smallest are left out;{" "}
+                {a.coverage.omitted.length > 0 && (
+                  <span title={a.coverage.omitted.map(function (o) { return o.label + "  " + usd(o.weightUsd, 0); }).join(String.fromCharCode(10))}
+                        style={{ borderBottom: "1px dotted " + INK3, cursor: "help" }}>
+                    {a.coverage.omitted.length} omitted, {compact(a.coverage.omittedUsd)} between them
+                  </span>
+                )}.
+              </>
+            )}
           </p>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(152px,1fr))", gap: 12, marginBottom: 14 }}>

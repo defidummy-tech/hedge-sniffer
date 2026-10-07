@@ -136,12 +136,23 @@ export function buildAnalytics(snap, opts) {
     weightOf[u] = (weightOf[u] || 0) + p.usdValue;
   });
 
-  // Rank by absolute exposure; a correlation matrix of 60 names is unreadable and the
-  // tail contributes almost nothing to portfolio risk.
-  var names = Object.keys(hist.underlyingSeries)
+  // Ranked by absolute exposure. A cap is unavoidable — a correlation matrix of sixty
+  // names is unreadable — but it was set tight enough to hide a fifth of the portfolio
+  // without saying so. Raised, and the coverage it achieves is now reported alongside
+  // the numbers rather than left for the reader to notice.
+  var MAX_NAMES = o.maxNames || 24;
+  var ranked = Object.keys(hist.underlyingSeries)
     .filter(function (u) { return Math.abs(weightOf[u] || 0) > 50; })
-    .sort(function (a, b) { return Math.abs(weightOf[b] || 0) - Math.abs(weightOf[a] || 0); })
-    .slice(0, 16);
+    .sort(function (a, b) { return Math.abs(weightOf[b] || 0) - Math.abs(weightOf[a] || 0); });
+  var names = ranked.slice(0, MAX_NAMES);
+
+  var totalExposure = Object.keys(weightOf).reduce(function (a, u) { return a + Math.abs(weightOf[u]); }, 0) || 1;
+  var shownExposure = names.reduce(function (a, u) { return a + Math.abs(weightOf[u] || 0); }, 0);
+  var omitted = ranked.slice(MAX_NAMES).concat(
+    Object.keys(weightOf).filter(function (u) { return !hist.underlyingSeries[u]; }))
+    .map(function (u) { return { label: u, weightUsd: weightOf[u] || 0 }; })
+    .filter(function (x) { return Math.abs(x.weightUsd) > 0; })
+    .sort(function (a, b) { return Math.abs(b.weightUsd) - Math.abs(a.weightUsd); });
 
   var rets = {};
   names.forEach(function (u) { rets[u] = returnsOf(hist.underlyingSeries[u]); });
@@ -194,6 +205,13 @@ export function buildAnalytics(snap, opts) {
     note: "Risk characteristics of the portfolio as it stands today, measured over the window. Not a record of realised performance.",
     days: o.days || 90,
     names: names,
+    coverage: {
+      shownCount: names.length,
+      totalCount: Object.keys(weightOf).length,
+      shownPct: shownExposure / totalExposure * 100,
+      omitted: omitted.slice(0, 40),
+      omittedUsd: omitted.reduce(function (a, x) { return a + x.weightUsd; }, 0),
+    },
     matrix: matrix,
     assets: assets,
     embedding: mdsEmbed(names, matrix, 3),

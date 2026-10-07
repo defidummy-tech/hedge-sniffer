@@ -22,6 +22,12 @@ async function rpc(endpoint, method, params) {
 }
 
 export async function collectSolana(wallet, opts) {
+  // Set wherever a fetch failure costs us positions. A collector that catches its
+  // own errors and returns an empty list is indistinguishable from "you own
+  // nothing here", which is how a total can silently shrink while reporting
+  // itself complete.
+  var lostData = false;
+
   var o = opts || {};
   // A paid RPC avoids the 429s the public endpoint returns under any real load.
   var endpoint = o.solanaRpc || process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com";
@@ -36,7 +42,7 @@ export async function collectSolana(wallet, opts) {
     var lamports = await rpc(endpoint, "getBalance", [addr]);
     var sol = (lamports && lamports.value != null ? lamports.value : 0) / 1e9;
     if (sol > 0) pending.push({ mint: null, symbol: "SOL", name: "Solana (native)", quantity: sol, priceKey: "coingecko:solana" });
-  } catch (e) { warnings.push("SOL native balance failed: " + e.message); }
+  } catch (e) { lostData = true; warnings.push("SOL native balance failed: " + e.message); }
 
   // --- SPL + Token-2022 fungibles ---
   for (var pi = 0; pi < 2; pi++) {
@@ -57,7 +63,7 @@ export async function collectSolana(wallet, opts) {
         pending.push({ mint: info.mint, symbol: null, name: null, quantity: amt, priceKey: pk });
         priceKeys.push(pk);
       });
-    } catch (e) { warnings.push((pi === 0 ? "SPL" : "Token-2022") + " discovery failed: " + e.message); }
+    } catch (e) { lostData = true; warnings.push((pi === 0 ? "SPL" : "Token-2022") + " discovery failed: " + e.message); }
   }
 
   // --- Native stake accounts (delegated SOL - invisible to most trackers) ---
@@ -80,12 +86,12 @@ export async function collectSolana(wallet, opts) {
         meta: { stakeAccount: sa.pubkey, validator: del ? del.voter : null },
       });
     });
-  } catch (e) { warnings.push("native stake account scan failed: " + e.message); }
+  } catch (e) { lostData = true; warnings.push("native stake account scan failed: " + e.message); }
 
   // --- Price everything in one batched call ---
   var prices = {};
   try { prices = await llamaPrices(priceKeys); }
-  catch (e) { warnings.push("Solana price lookup failed: " + e.message); }
+  catch (e) { lostData = true; warnings.push("Solana price lookup failed: " + e.message); }
 
   pending.forEach(function (t) {
     var pr = t.priceKey ? prices[t.priceKey.toLowerCase()] : null;
@@ -116,5 +122,5 @@ export async function collectSolana(wallet, opts) {
     }));
   });
 
-  return { positions: positions, warnings: warnings };
+  return { positions: positions, warnings: warnings, lostData: lostData };
 }

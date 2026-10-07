@@ -257,7 +257,7 @@ async function discoverTokens(key, addr, extraContracts, warnings) {
   // explorer, and reporting it every run would train the reader to ignore warnings.
   if (warnings) {
     if (!candidates.length && strategies.some(function (x) { return x.available; })) {
-      warnings.push(key + " token discovery found nothing [" + tried.join(", ") +
+      lostData = true; warnings.push(key + " token discovery found nothing [" + tried.join(", ") +
         "] - only the configured chainTokens will be checked");
     } else if (broke) {
       var usedList = /token-list=\d/.test(tried[tried.length - 1] || "");
@@ -328,6 +328,12 @@ async function discoverTokens(key, addr, extraContracts, warnings) {
 }
 
 export async function collectEvm(wallet, opts) {
+  // Set wherever a fetch failure costs us positions. A collector that catches its
+  // own errors and returns an empty list is indistinguishable from "you own
+  // nothing here", which is how a total can silently shrink while reporting
+  // itself complete.
+  var lostData = false;
+
   var o = opts || {};
   var addr = wallet.address;
   var chains = wallet.chains || Object.keys(CHAINS);
@@ -376,6 +382,8 @@ export async function collectEvm(wallet, opts) {
     // discoverTokens already prefixes its warnings with the chain, so only the ones
     // raised here need it.
     r.warn.forEach(function (w) {
+      // "fell back" means another strategy answered; anything else lost data.
+      if (!/fell back/.test(w)) lostData = true;
       warnings.push(w.indexOf(r.key + " ") === 0 ? w : r.key + " " + w);
     });
     r.rows.forEach(function (row) { pending.push(row); priceKeys.push(row.priceKey); });
@@ -383,7 +391,7 @@ export async function collectEvm(wallet, opts) {
 
   var prices = {};
   try { prices = await llamaPrices(priceKeys); }
-  catch (e) { warnings.push("EVM price lookup failed: " + e.message); }
+  catch (e) { lostData = true; warnings.push("EVM price lookup failed: " + e.message); }
 
   pending.forEach(function (t) {
     var pr = prices[t.priceKey.toLowerCase()];
@@ -423,7 +431,7 @@ export async function collectEvm(wallet, opts) {
     }));
   });
 
-  return { positions: positions, warnings: warnings };
+  return { positions: positions, warnings: warnings, lostData: lostData };
 }
 
 
@@ -434,6 +442,12 @@ export async function collectEvm(wallet, opts) {
  * `balanceOf` / `pendingRewards` on the proxy.
  */
 export async function collectVeniceStaking(proto, wallet) {
+  // Set wherever a fetch failure costs us positions. A collector that catches its
+  // own errors and returns an empty list is indistinguishable from "you own
+  // nothing here", which is how a total can silently shrink while reporting
+  // itself complete.
+  var lostData = false;
+
   var positions = [];
   var warnings = [];
   try {
@@ -474,9 +488,9 @@ export async function collectVeniceStaking(proto, wallet) {
       }));
     }
   } catch (e) {
-    warnings.push("Venice staking read failed: " + e.message);
+    lostData = true; warnings.push("Venice staking read failed: " + e.message);
   }
-  return { positions: positions, warnings: warnings };
+  return { positions: positions, warnings: warnings, lostData: lostData };
 }
 
 /**
@@ -485,6 +499,12 @@ export async function collectVeniceStaking(proto, wallet) {
  * in the staking token's units; the token itself comes from `STAKING_TOKEN`.
  */
 export async function collectUnbondingStaking(proto, wallet) {
+  // Set wherever a fetch failure costs us positions. A collector that catches its
+  // own errors and returns an empty list is indistinguishable from "you own
+  // nothing here", which is how a total can silently shrink while reporting
+  // itself complete.
+  var lostData = false;
+
   var positions = [];
   var warnings = [];
   try {
@@ -523,7 +543,7 @@ export async function collectUnbondingStaking(proto, wallet) {
     add(proto.id + ":unbonding", "unbonding", label + " (unbonding)", sym + " unbonding", unbonding,
         ["unbonding completes in " + Number(si[3]) + "s"]);
   } catch (e) {
-    warnings.push((proto.label || proto.id) + " read failed: " + e.message);
+    lostData = true; warnings.push((proto.label || proto.id) + " read failed: " + e.message);
   }
-  return { positions: positions, warnings: warnings };
+  return { positions: positions, warnings: warnings, lostData: lostData };
 }
