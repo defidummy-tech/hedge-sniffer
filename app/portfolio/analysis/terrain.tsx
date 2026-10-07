@@ -25,7 +25,7 @@ export type Ridge = { label: string; color: string; points: (number | null)[] };
 type Props = {
   ridges: Ridge[];
   days: number[];            // epoch ms per column
-  mode: "value" | "pnl" | "pct";
+  mode: "value" | "pnl" | "pct" | "daily";
   height?: number;
 };
 
@@ -63,11 +63,16 @@ export function Terrain(props: Props) {
     var out = props.ridges.map(function (r) {
       var base: number | null = null;
       for (var i = 0; i < r.points.length; i++) { if (r.points[i] != null) { base = r.points[i]; break; } }
-      var vals = r.points.map(function (v) {
+      var vals = r.points.map(function (v, i) {
         if (v == null) return null;
         if (props.mode === "value") return v;
         if (props.mode === "pnl") return base == null ? null : v - base;
-        return base ? (v / base - 1) * 100 : null;             // pct
+        if (props.mode === "pct") return base ? (v / base - 1) * 100 : null;
+        // daily: change against the previous day that actually had a value, so a gap
+        // does not fabricate a huge move on the day it reappears.
+        var prev = null;
+        for (var k = i - 1; k >= 0; k--) { if (r.points[k] != null) { prev = r.points[k]; break; } }
+        return prev && i > 0 ? (v / prev - 1) * 100 : null;
       });
       return { label: r.label, color: r.color, vals: vals };
     });
@@ -77,11 +82,21 @@ export function Terrain(props: Props) {
     var hi = all.length ? Math.max.apply(null, all) : 1;
     if (props.mode === "value") lo = Math.min(0, lo);
     // Diverging modes get a symmetric scale so zero sits on the floor plane.
+    var clampAt = null;
     if (props.mode !== "value") {
       var m = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
+      if (props.mode === "daily") {
+        // One asset's worst day would otherwise set the scale and flatten everything
+        // else into noise. Scale to a high percentile instead and mark the bars that
+        // exceed it, so the usual range stays readable without hiding the outliers.
+        var mags = all.map(Math.abs).sort(function (x, y) { return x - y; });
+        var p98 = mags.length ? mags[Math.floor(mags.length * 0.98)] : m;
+        m = Math.max(0.5, p98 || m);
+        clampAt = m;
+      }
       lo = -m; hi = m;
     }
-    return { rows: out, lo: lo, hi: hi };
+    return { rows: out, lo: lo, hi: hi, clampAt: clampAt };
   }, [props.ridges, props.mode]);
 
   useEffect(function () {
@@ -138,6 +153,18 @@ export function Terrain(props: Props) {
       ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke();
     }
 
+    // In the diverging modes the floor IS zero, so mark it clearly.
+    if (props.mode !== "value") {
+      ctx.strokeStyle = "rgba(255,255,255,.22)";
+      ctx.lineWidth = 1.2;
+      var z0 = project(-1, zeroY, -1), z1 = project(1, zeroY, -1);
+      var z2 = project(1, zeroY, 1), z3 = project(-1, zeroY, 1);
+      ctx.beginPath();
+      ctx.moveTo(z0[0], z0[1]); ctx.lineTo(z1[0], z1[1]);
+      ctx.lineTo(z2[0], z2[1]); ctx.lineTo(z3[0], z3[1]); ctx.closePath();
+      ctx.stroke();
+    }
+
     // Painter's algorithm: draw the ridges furthest away first.
     var order = rows.map(function (_, i) {
       var zN = nRows === 1 ? 0 : (i / (nRows - 1)) * 2 - 1;
@@ -159,7 +186,13 @@ export function Terrain(props: Props) {
         var v = r.vals[c];
         if (v == null) continue;
         var xN = nCols === 1 ? 0 : (c / (nCols - 1)) * 2 - 1;
-        var yN = (v - data.lo) / span;
+        var drawV = v;
+        var clipped = false;
+        if (data.clampAt != null && Math.abs(v) > data.clampAt) {
+          drawV = v > 0 ? data.clampAt : -data.clampAt;
+          clipped = true;
+        }
+        var yN = (drawV - data.lo) / span;
 
         var top = project(xN, yN, zN);
         var bot = project(xN, zeroY, zN);
@@ -168,24 +201,38 @@ export function Terrain(props: Props) {
 
         // Shade by depth so the far side recedes rather than competing.
         var shade = 0.55 + 0.45 * (1 - Math.min(1, Math.max(0, (top[2] + 1) / 2)));
-        var negative = props.mode !== "value" && v < 0;
-        var col = negative ? hexToRgb(BAD) : rgb;
+        // Daily returns flip sign constantly, so colouring by asset turns the view into
+        // noise. Here sign IS the signal: a run of one colour is a trend, and a day the
+        // whole market moved reads as a band straight across every ridge. Identity is
+        // carried by the ridge labels instead.
+        var col = props.mode === "daily"
+          ? hexToRgb(v >= 0 ? GOOD : BAD)
+          : (props.mode !== "value" && v < 0 ? hexToRgb(BAD) : rgb);
+        var alpha = props.mode === "daily" ? 0.8 : 0.93;
         ctx.fillStyle = "rgba(" + Math.round(col[0] * shade) + "," + Math.round(col[1] * shade) + "," +
-          Math.round(col[2] * shade) + "," + (0.93 * dim) + ")";
+          Math.round(col[2] * shade) + "," + (alpha * dim) + ")";
 
         ctx.beginPath();
         ctx.moveTo(top[0], top[1]); ctx.lineTo(topR[0], topR[1]);
         ctx.lineTo(botR[0], botR[1]); ctx.lineTo(bot[0], bot[1]);
         ctx.closePath(); ctx.fill();
 
+        if (clipped) {
+          // A bright cap says "this day ran past the scale" rather than silently
+          // pretending it stopped there.
+          ctx.fillStyle = "rgba(255,255,255,.85)";
+          ctx.fillRect(Math.min(top[0], topR[0]), top[1] - 2, Math.abs(topR[0] - top[0]) || 1, 2);
+        }
         if (hover && hover.ridge === o.i && hover.col === c) {
           ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
         }
         hitmap.current.push({ x: top[0], y: top[1], r: o.i, c: c });
       }
 
-      // Crest line, which is what makes the silhouette readable.
-      ctx.strokeStyle = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + (0.95 * dim) + ")";
+      // Crest line, which is what makes the silhouette readable. Skipped for daily
+      // returns, where it would only zig-zag through zero and obscure the bars.
+      if (props.mode === "daily") { ctx.strokeStyle = "rgba(0,0,0,0)"; }
+      else ctx.strokeStyle = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + (0.95 * dim) + ")";
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       var started = false;
@@ -193,7 +240,9 @@ export function Terrain(props: Props) {
         var v2 = r.vals[c2];
         if (v2 == null) { started = false; continue; }
         var xN2 = nCols === 1 ? 0 : (c2 / (nCols - 1)) * 2 - 1;
-        var p2 = project(xN2, (v2 - data.lo) / span, zN);
+        var dv2 = data.clampAt != null && Math.abs(v2) > data.clampAt
+          ? (v2 > 0 ? data.clampAt : -data.clampAt) : v2;
+        var p2 = project(xN2, (dv2 - data.lo) / span, zN);
         if (!started) { ctx.moveTo(p2[0], p2[1]); started = true; } else ctx.lineTo(p2[0], p2[1]);
       }
       ctx.stroke();
@@ -202,7 +251,9 @@ export function Terrain(props: Props) {
       var lastIdx = -1;
       for (var k = nCols - 1; k >= 0; k--) { if (r.vals[k] != null) { lastIdx = k; break; } }
       if (lastIdx >= 0 && dim === 1) {
-        var lp = project(1.03, (r.vals[lastIdx] as number - data.lo) / span, zN);
+        var lv = r.vals[lastIdx] as number;
+        if (data.clampAt != null && Math.abs(lv) > data.clampAt) lv = lv > 0 ? data.clampAt : -data.clampAt;
+        var lp = project(1.03, (lv - data.lo) / span, zN);
         labels.push({
           x: lp[0] + 5, y: lp[1] + 4,
           text: r.label.length > 16 ? r.label.slice(0, 15) + "…" : r.label,
@@ -308,9 +359,12 @@ export function Terrain(props: Props) {
             fontFamily: "ui-monospace, monospace", marginTop: 3,
             color: props.mode === "value" ? INK : hvVal >= 0 ? GOOD : BAD,
           }}>
-            {props.mode === "pct"
-              ? (hvVal >= 0 ? "+" : "") + hvVal.toFixed(1) + "%"
+            {props.mode === "pct" || props.mode === "daily"
+              ? (hvVal >= 0 ? "+" : "") + hvVal.toFixed(2) + "%"
               : (hvVal >= 0 && props.mode === "pnl" ? "+" : "") + compact(hvVal)}
+            {data.clampAt != null && Math.abs(hvVal) > data.clampAt && (
+              <span style={{ color: INK3, fontWeight: 400 }}> · beyond the scale, bar capped</span>
+            )}
           </div>
         </div>
       )}
@@ -318,6 +372,7 @@ export function Terrain(props: Props) {
       <div style={{ fontSize: 11, color: INK3, marginTop: 8, lineHeight: 1.55 }}>
         Drag to rotate · scroll to zoom · shift-drag to pan · hover a bar for its exact figure.
         Time runs left to right, one ridge per holding.
+        {props.mode === "daily" && <> Bars with a white cap moved further than the scale shows.</>}
         <strong style={{ color: INK2 }}> Read shape and timing here, not precise magnitudes</strong> —
         perspective shrinks the far side and near ridges hide what is behind them. The table below is
         the place for exact numbers.

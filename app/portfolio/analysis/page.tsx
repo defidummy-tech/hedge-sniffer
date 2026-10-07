@@ -63,7 +63,7 @@ export default function AnalysisPage() {
   var [err, setErr] = useState<string | null>(null);
   var [loading, setLoading] = useState(true);
   var [scatterX, setScatterX] = useState("vol");
-  var [terrainMode, setTerrainMode] = useState<"value" | "pnl" | "pct">("value");
+  var [terrainMode, setTerrainMode] = useState<"value" | "pnl" | "pct" | "daily">("value");
 
   function load(refresh?: boolean) {
     setLoading(true); setErr(null);
@@ -208,13 +208,16 @@ export default function AnalysisPage() {
             <div style={{ marginBottom: 14 }}>
               <Card title="Value and P&L over time"
                 right={<Segmented value={terrainMode} onChange={function (k) { setTerrainMode(k as any); }} options={[
-                  { k: "value", label: "Value" }, { k: "pnl", label: "P&L" }, { k: "pct", label: "% change" },
+                  { k: "value", label: "Value" }, { k: "pnl", label: "P&L" },
+                  { k: "pct", label: "Cumulative %" }, { k: "daily", label: "Daily %" },
                 ]} />}
                 subtitle={terrainMode === "value"
                   ? "Each ridge is one holding's dollar value across the window. Height is money, so the big positions dominate — which is the point of this view."
                   : terrainMode === "pnl"
                   ? "Gain or loss against the start of the window, in dollars. Bars below the floor are losses. Big positions still dominate, because a percent of a large holding is more money."
-                  : "Percentage change from the start, which puts a small holding and a large one on the same footing — the view for spotting movers regardless of size."}>
+                  : terrainMode === "pct"
+                  ? "Percentage change from the start, which puts a small holding and a large one on the same footing — the view for spotting movers regardless of size."
+                  : "Each day's move on its own, not accumulated. A trend reads as a run of bars on the same side, and a day the whole market moved shows as a band running straight across every ridge. The scale is set to the 98th percentile so one wild day cannot flatten the rest; bars that ran past it carry a white cap."}>
                 <Terrain ridges={terrain.ridges} days={terrain.days} mode={terrainMode} height={470} />
               </Card>
             </div>
