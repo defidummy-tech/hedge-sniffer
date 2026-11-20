@@ -396,6 +396,19 @@ This matters because the measured history line can only have a point for a day t
 was actually recorded. A missed day is a permanent hole — nothing can reconstruct what
 was held then.
 
+**A recorded day is only as good as the run that produced it.** A partial collection
+yields a total that is too low by an unknown amount, and on disk it is indistinguishable
+from a real crash. Exactly that happened here: eight partial runs put an apparent 67%
+drawdown into the record against a real figure of 29%, with the worst file collecting 25
+positions where a healthy run collects 81.
+
+Snapshots now carry `incomplete`, the failing sources and a source-health count. A
+partial run never overwrites a complete one for the same day, and `measuredSeries()`
+excludes unsound days and reports which ones rather than dropping them quietly. Older
+files predate the flag, so they are judged on shape instead: far fewer positions or
+venues than a typical run means a source was lost, whatever the file claimed at the
+time.
+
 Two defaults were left in place because changing them needs an elevated process:
 the task will **not** catch up a run missed while the machine was off, and will **not**
 start while on battery. To fix both, in an **Administrator** PowerShell:
