@@ -10,7 +10,7 @@ import {
 } from "../viz";
 import { CorrelationSpace, CorrelationMatrix } from "./viz3d";
 import { Terrain } from "./terrain";
-import { ForecastPanel, type Forecast } from "./forecast";
+import { ForecastPanel, SignalsPanel, type Forecast, type Signals } from "./forecast";
 
 type Asset = {
   label: string; weightUsd: number; weightPct: number;
@@ -36,6 +36,7 @@ type Snap = {
   generatedAt: string; totalUsd: number;
   analytics: Analytics | null;
   forecast?: Forecast | null;
+  signals?: Signals | null;
   history?: { days: number; underlyingSeries: Record<string, { t: number; value: number | null }[]> } | null;
   positions: { underlying: string; assetClass: string; bucket: string; usdValue: number | null }[];
   error?: string;
@@ -244,6 +245,12 @@ export default function AnalysisPage() {
           {snap && snap.forecast && (
             <div style={{ marginBottom: 14 }}>
               <ForecastPanel f={snap.forecast} totalUsd={snap.totalUsd} />
+            </div>
+          )}
+
+          {snap && snap.signals && (
+            <div style={{ marginBottom: 14 }}>
+              <SignalsPanel g={snap.signals} />
             </div>
           )}
 

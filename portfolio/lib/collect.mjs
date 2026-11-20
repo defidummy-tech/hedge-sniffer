@@ -12,6 +12,7 @@ import { collectEquities } from "./collectors/equities.mjs";
 import { enrich, groupBy, concentration } from "./categories.mjs";
 import { buildAnalytics } from "./analytics.mjs";
 import { buildForecast } from "./forecast.mjs";
+import { buildSignals } from "./signals.mjs";
 import { buildHistory, build24hChange, attachChange } from "./history.mjs";
 import { record as recordSnapshot, measuredSeries } from "./snapshots.mjs";
 
@@ -148,6 +149,13 @@ export async function collectAll(opts) {
     try {
       snap.analytics = buildAnalytics(snap, { days: o.historyDays || 90 });
     } catch (e) { warnings.push("analytics failed: " + e.message); snap.analytics = null; }
+
+    // Signals before the forecast: the forecast reads volScale from them to look
+    // forward rather than only back.
+    try {
+      snap.signals = await buildSignals(snap);
+      (snap.signals.warnings || []).forEach(function (w) { warnings.push("signals: " + w); });
+    } catch (e) { warnings.push("signals failed: " + e.message); snap.signals = null; }
 
     try {
       snap.forecast = buildForecast(snap, { sims: o.sims });

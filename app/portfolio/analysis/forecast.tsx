@@ -20,7 +20,23 @@ export type Forecast = {
     distancePct?: number; notionalUsd?: number; marginUsd?: number;
     probability: number | null; reason?: string;
   }[];
+  forward?: {
+    scale: { crypto: number; equity: number };
+    impliedVol: { btc: number | null; equity: number | null; equityMonthAgo?: number | null };
+    realisedVol: { crypto: number | null; equity: number | null; equityBasis?: string };
+    distributions: Forecast["distributions"];
+  } | null;
   caveats: string[];
+};
+
+export type Signals = {
+  impliedVol: { btc: number | null; equity: number | null; equityMonthAgo?: number | null };
+  realisedVol: { crypto: number | null; equity: number | null; equityBasis?: string };
+  volScale: { crypto: number; equity: number };
+  positioning: { symbol: string; dex?: string; side?: string; fundingAnnualPct: number;
+                 openInterest: number; payingFunding?: boolean; crowded?: boolean }[];
+  sentiment: { value: number; label: string; weekAgo: number | null; note: string } | null;
+  hierarchy: string[];
 };
 
 /* A fan showing where the simulated outcomes landed. The wide band is the middle
@@ -52,6 +68,70 @@ function Fan(props: { d: Forecast["distributions"][0]; scale: number }) {
         position: "absolute", top: 8, height: 9, width: 2, background: BAD,
         left: Math.max(0, x(d.p01)) + "%",
       }} title="99% VaR" />
+    </div>
+  );
+}
+
+export function SignalsPanel(props: { g: Signals }) {
+  var g = props.g;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(420px,1fr))", gap: 14, alignItems: "start" }}>
+      <Card title="Positioning"
+        subtitle="Funding on the markets you actually hold. This is the honest version of sentiment: it measures what people did with money and are paying to keep doing, rather than what they posted. A long paying funding is both carrying a cost and standing in a crowded queue — which is what makes a liquidation cascade possible.">
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+          <thead>
+            <tr style={{ color: INK3, fontSize: 10.5, textTransform: "uppercase", letterSpacing: .7 }}>
+              <th style={{ textAlign: "left", padding: "0 10px 9px 0" }}>Market</th>
+              <th style={{ textAlign: "right", padding: "0 10px 9px" }}>Funding / yr</th>
+              <th style={{ textAlign: "right", padding: "0 0 9px 10px" }}>You</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(g.positioning || []).map(function (p) {
+              return (
+                <tr key={p.symbol + (p.dex || "")} style={{ borderTop: "1px solid " + LINE }}>
+                  <td style={{ padding: "8px 10px 8px 0" }}>
+                    {p.symbol}
+                    <span style={{ color: INK3, fontSize: 10.5, marginLeft: 6 }}>{p.side} {p.dex}</span>
+                    {p.crowded && <span style={{ color: "#e6a23c", fontSize: 10, marginLeft: 7 }}>crowded</span>}
+                  </td>
+                  <td style={{ padding: "8px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace",
+                               color: p.payingFunding ? BAD : GOOD }}>
+                    {(p.fundingAnnualPct >= 0 ? "+" : "") + p.fundingAnnualPct.toFixed(1) + "%"}
+                  </td>
+                  <td style={{ padding: "8px 0 8px 10px", textAlign: "right", fontSize: 11.5,
+                               color: p.payingFunding ? BAD : GOOD }}>
+                    {p.payingFunding ? "pay" : "receive"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </Card>
+
+      <Card title="Context, and what is deliberately absent"
+        subtitle="Not everything that looks like information is worth acting on, so the ranking is stated rather than implied.">
+        {g.sentiment && (
+          <div style={{ border: "1px solid " + LINE, borderRadius: 10, padding: "12px 14px", marginBottom: 12 }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+              <span style={{ fontSize: 10.5, color: INK3, textTransform: "uppercase", letterSpacing: .9 }}>Crypto Fear &amp; Greed</span>
+              <span style={{ marginLeft: "auto", fontFamily: "ui-monospace, monospace", fontSize: 19,
+                             color: g.sentiment.value < 25 ? BAD : g.sentiment.value > 75 ? "#e6a23c" : INK }}>
+                {g.sentiment.value}
+              </span>
+              <span style={{ color: INK2, fontSize: 12 }}>{g.sentiment.label}</span>
+            </div>
+            {g.sentiment.weekAgo != null && (
+              <div style={{ fontSize: 11, color: INK3, marginTop: 4 }}>a week ago: {g.sentiment.weekAgo}</div>
+            )}
+            <div style={{ fontSize: 11, color: INK3, marginTop: 6, lineHeight: 1.5 }}>{g.sentiment.note}</div>
+          </div>
+        )}
+        <ol style={{ margin: 0, paddingLeft: 18, color: INK2, fontSize: 12, lineHeight: 1.75 }}>
+          {(g.hierarchy || []).map(function (hLine, i) { return <li key={i}>{hLine}</li>; })}
+        </ol>
+      </Card>
     </div>
   );
 }
@@ -93,6 +173,15 @@ export function ForecastPanel(props: { f: Forecast; totalUsd: number }) {
                     <td style={{ padding: "11px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: BAD }}>
                       {usd(d.p05, 0)}
                       <div style={{ color: INK3, fontSize: 10.5 }}>{d.var95Pct == null ? "" : d.var95Pct.toFixed(1) + "%"}</div>
+                      {(function () {
+                        var fw = f.forward && f.forward.distributions.find(function (x) { return x.label === d.label; });
+                        if (!fw) return null;
+                        return (
+                          <div style={{ color: "#e6a23c", fontSize: 10.5, marginTop: 3 }}>
+                            {usd(fw.p05, 0)} on implied vol
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td style={{ padding: "11px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: BAD }}>
                       {usd(d.p01, 0)}
@@ -116,6 +205,63 @@ export function ForecastPanel(props: { f: Forecast; totalUsd: number }) {
           median near zero is by construction — this measures spread, not direction.
         </p>
       </Card>
+
+      {f.forward && (
+        <div style={{ marginTop: 14 }}>
+          <Card title="What the market is charging for risk ahead"
+            subtitle="The figures above are measured from what already happened. These rescale the same simulation to the volatility options traders are currently pricing for the next 30 days — the only genuinely forward-looking input available. The gap between the two is the point: a backward-looking window is stale by construction, because it measured a calm stretch right up until it wasn't.">
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12, marginBottom: 14 }}>
+              {[
+                { k: "Crypto", imp: f.forward.impliedVol.btc, real: f.forward.realisedVol.crypto,
+                  sc: f.forward.scale.crypto, basis: "BTC implied (Deribit) vs BTC realised" },
+                { k: "Equities", imp: f.forward.impliedVol.equity, real: f.forward.realisedVol.equity,
+                  sc: f.forward.scale.equity, basis: f.forward.realisedVol.equityBasis || "VIX vs index realised" },
+              ].map(function (r) {
+                return (
+                  <div key={r.k} style={{ border: "1px solid " + LINE, borderRadius: 10, padding: "11px 13px" }}>
+                    <div style={{ fontSize: 10.5, color: INK3, textTransform: "uppercase", letterSpacing: .9 }}>{r.k}</div>
+                    <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 17, marginTop: 5 }}>
+                      <span style={{ color: INK3 }}>{r.real == null ? "—" : r.real.toFixed(1) + "%"}</span>
+                      <span style={{ color: INK3, fontSize: 13 }}> → </span>
+                      <span style={{ color: r.sc > 1.15 ? "#e6a23c" : INK }}>{r.imp == null ? "—" : r.imp.toFixed(1) + "%"}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: r.sc > 1.15 ? "#e6a23c" : INK3, marginTop: 3 }}>
+                      risk scaled ×{r.sc.toFixed(2)}
+                    </div>
+                    <div style={{ fontSize: 10.5, color: INK3, marginTop: 4, lineHeight: 1.45 }}>{r.basis}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+              <thead>
+                <tr style={{ color: INK3, fontSize: 10.5, textTransform: "uppercase", letterSpacing: .7 }}>
+                  <th style={{ textAlign: "left", padding: "0 10px 9px 0" }}>Horizon</th>
+                  <th style={{ textAlign: "right", padding: "0 10px 9px" }}>95% VaR on history</th>
+                  <th style={{ textAlign: "right", padding: "0 10px 9px" }}>95% VaR on implied vol</th>
+                  <th style={{ textAlign: "right", padding: "0 0 9px 10px" }}>Difference</th>
+                </tr>
+              </thead>
+              <tbody>
+                {f.distributions.map(function (d) {
+                  var fw = f.forward && f.forward.distributions.find(function (x) { return x.label === d.label; });
+                  if (!fw) return null;
+                  return (
+                    <tr key={d.label} style={{ borderTop: "1px solid " + LINE }}>
+                      <td style={{ padding: "9px 10px 9px 0", fontWeight: 600 }}>{d.label}</td>
+                      <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: INK2 }}>{usd(d.p05, 0)}</td>
+                      <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: "#e6a23c", fontWeight: 600 }}>{usd(fw.p05, 0)}</td>
+                      <td style={{ padding: "9px 0 9px 10px", textAlign: "right", fontFamily: "ui-monospace, monospace", color: BAD }}>
+                        {((fw.p05 / d.p05 - 1) * 100).toFixed(0)}% worse
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </Card>
+        </div>
+      )}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(420px,1fr))", gap: 14, marginTop: 14, alignItems: "start" }}>
         <Card title="If one thing broke"

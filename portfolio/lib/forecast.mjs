@@ -158,6 +158,25 @@ function liquidationRisk(rows, names, perps, horizonDays, sims) {
   }).sort(function (a, b) { return (b.probability || -1) - (a.probability || -1); });
 }
 
+/**
+ * Rescale each exposure's historical returns so the simulation carries FORWARD risk
+ * rather than the risk that happened to occur in the sample window.
+ *
+ * This is filtered historical simulation: the shape of the distribution and the
+ * correlation between assets are kept exactly as observed, and only the magnitude is
+ * stretched to match what the options market is currently charging. It matters because
+ * a backward-looking window is always stale by construction — it measured a calm
+ * stretch right up until it wasn't.
+ */
+function rescale(rows, names, classOf, scale) {
+  if (!scale || (scale.crypto === 1 && scale.equity === 1)) return rows;
+  var f = names.map(function (n) {
+    var c = classOf[n] || "";
+    return /Crypto/.test(c) ? scale.crypto : /Equity|Commodity/.test(c) ? scale.equity : 1;
+  });
+  return rows.map(function (r) { return r.map(function (v, i) { return v * f[i]; }); });
+}
+
 export function buildForecast(snap, opts) {
   var o = opts || {};
   var a = snap.analytics;
@@ -211,6 +230,29 @@ export function buildForecast(snap, opts) {
     return summarise(simulate(rows, weights, hz.days, sims), base, hz.label, hz.days, rows.length);
   }).filter(Boolean);
 
+  // A second set of figures scaled to implied volatility, reported alongside rather
+  // than instead of the historical ones — the gap between the two is itself the
+  // information, and collapsing it would hide how stale the backward-looking view is.
+  var forward = null;
+  var sig = snap.signals;
+  if (sig && sig.volScale && (sig.volScale.crypto !== 1 || sig.volScale.equity !== 1)) {
+    var classOf = {};
+    snap.positions.forEach(function (p) {
+      if (p.bucket !== "ok") return;
+      var u = p.underlying || p.symbol;
+      if (!classOf[u]) classOf[u] = p.assetClass || "";
+    });
+    var scaled = rescale(rows, names, classOf, sig.volScale);
+    forward = {
+      scale: sig.volScale,
+      impliedVol: sig.impliedVol,
+      realisedVol: sig.realisedVol,
+      distributions: horizons.map(function (hz) {
+        return summarise(simulate(scaled, weights, hz.days, sims), base, hz.label, hz.days, rows.length);
+      }).filter(Boolean),
+    };
+  }
+
   // Shocks chosen to be large but not absurd for these assets, and applied to the
   // factors this book is actually concentrated in.
   var scenarios = [];
@@ -231,6 +273,7 @@ export function buildForecast(snap, opts) {
     trackedUsd: base,
     coveragePct: snap.totalUsd ? (base / snap.totalUsd) * 100 : null,
     distributions: distributions,
+    forward: forward,
     scenarios: scenarios,
     liquidation: liquidationRisk(rows, names, perps, 21, Math.min(sims, 8000)),
     caveats: [
@@ -242,6 +285,8 @@ export function buildForecast(snap, opts) {
       "Correlations are measured over the same short window and tend to converge towards " +
         "1 in a genuine crash, which makes diversification look better here than it behaves then.",
       "Broker share counts are manual, so equity exposure is only as current as the last update.",
+      "The implied-volatility figures assume today's option pricing holds for the whole " +
+        "horizon. Implied vol is itself volatile, and it is a price rather than a forecast.",
       "Scenario rows beyond the shocked asset itself are beta-implied: they say how each " +
         "holding USUALLY moves when that factor moves, not what it will do this time.",
     ],

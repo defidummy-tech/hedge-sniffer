@@ -79,6 +79,37 @@ which would badly understate the tails for a book this crypto-heavy.
 Liquidation counts a path the first time it crosses, not merely whether it ends beyond —
 which is the difference between being liquidated and a round trip.
 
+### External inputs, ranked by how much they deserve
+
+Not everything that looks like information is worth acting on, so the hierarchy is
+explicit and only the top tier touches any number.
+
+1. **Implied volatility** — Deribit's DVOL for crypto, VIX for equities. The only
+   genuinely forward-looking input: real money, continuously repriced, about the next
+   30 days rather than the last 90. This is the one that adjusts the risk figures,
+   by rescaling the simulation to match what the options market charges (filtered
+   historical simulation — the shape and correlations stay as observed, only the
+   magnitude is stretched).
+
+   The comparison is like-for-like or it is worthless: VIX prices the **S&P 500**, so
+   it is compared against the **index's** realised volatility, never against single
+   stocks, which are always more volatile than the index containing them. Getting that
+   wrong scales equity risk *down* exactly when it should go up.
+
+2. **Positioning** — funding rates and open interest on the markets actually held.
+   Sentiment expressed with capital at risk and a carrying cost. A long paying funding
+   is both bleeding and standing in a crowded queue, which is what makes a liquidation
+   cascade possible. Builder dexes are separate clearinghouses, so funding is fetched
+   per dex.
+
+3. **Sentiment indices** — Fear & Greed. Derived from price and volatility, so it
+   largely restates what already happened. Shown as context; feeds nothing.
+
+**Social-media sentiment is deliberately excluded.** Retail post-scraping is dominated
+by bots and promotion, its out-of-sample record for predicting returns is poor, and the
+usable feeds are paid. Funding rates are the same idea done properly — what people did
+with money, not what they posted.
+
 ### What it cannot tell you
 
 - A bootstrap only recombines days it has **seen**. With ~90 days of history the extreme
