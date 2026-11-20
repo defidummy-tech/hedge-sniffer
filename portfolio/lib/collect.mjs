@@ -11,6 +11,7 @@ import { collectBitcoin } from "./collectors/bitcoin.mjs";
 import { collectEquities } from "./collectors/equities.mjs";
 import { enrich, groupBy, concentration } from "./categories.mjs";
 import { buildAnalytics } from "./analytics.mjs";
+import { buildForecast } from "./forecast.mjs";
 import { buildHistory, build24hChange, attachChange } from "./history.mjs";
 import { record as recordSnapshot, measuredSeries } from "./snapshots.mjs";
 
@@ -147,6 +148,10 @@ export async function collectAll(opts) {
     try {
       snap.analytics = buildAnalytics(snap, { days: o.historyDays || 90 });
     } catch (e) { warnings.push("analytics failed: " + e.message); snap.analytics = null; }
+
+    try {
+      snap.forecast = buildForecast(snap, { sims: o.sims });
+    } catch (e) { warnings.push("forecast failed: " + e.message); snap.forecast = null; }
   }
 
   var ok = snap.positions.filter(function (p) { return p.bucket === "ok" && p.usdValue != null; });

@@ -53,6 +53,44 @@ which is the thing rotation is for. Even there, size is encoded as the area of a
 flat disc rather than the volume of a solid, and is not scaled by depth, so position
 sizes stay comparable wherever a mark happens to sit.
 
+## Forward-looking risk
+
+The analysis page carries a risk forecast. It is worth being precise about what it does
+and does not claim.
+
+**It does not predict returns.** There is no honest way to do that from this data, and
+nothing here tries. The simulation has the historical drift deliberately **removed**, so
+a median near zero is by construction rather than a view. What remains is dispersion —
+how far things could plausibly move — which volatility clustering and persistent
+correlations do make estimable.
+
+**Method: vector bootstrap.** Each simulated day is a whole historical day resampled at
+random, every asset's return from that same day kept together. That preserves the real
+correlation structure and the real fat tails without assuming a normal distribution,
+which would badly understate the tails for a book this crypto-heavy.
+
+| Output | Meaning |
+|---|---|
+| **95% / 99% VaR** | The loss exceeded on 1 day in 20, and 1 in 100 |
+| **Expected shortfall** | The *average* loss on those bad days — how bad a bad day actually gets |
+| **Stress scenarios** | A shock to one holding, others moved by beta to it |
+| **Liquidation risk** | Chance each perp *touches* its liquidation price within a month |
+
+Liquidation counts a path the first time it crosses, not merely whether it ends beyond —
+which is the difference between being liquidated and a round trip.
+
+### What it cannot tell you
+
+- A bootstrap only recombines days it has **seen**. With ~90 days of history the extreme
+  tail is understated by construction.
+- **Market risk only.** A contract exploit, a protocol failure, an exchange freezing
+  withdrawals, a venue delisting a token — none of it is here, and for this portfolio
+  those are not small risks.
+- Correlations are measured over the same short window and tend to **converge towards 1
+  in a real crash**, which makes diversification look better here than it behaves then.
+- Scenario rows beyond the shocked asset are **beta-implied**: how holdings usually move
+  when that factor moves, not what they will do this time.
+
 ### Not every holding appears here
 
 The correlation matrix, the ridgeline and the exposures table all show the **largest

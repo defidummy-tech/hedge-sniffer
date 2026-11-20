@@ -10,6 +10,7 @@ import {
 } from "../viz";
 import { CorrelationSpace, CorrelationMatrix } from "./viz3d";
 import { Terrain } from "./terrain";
+import { ForecastPanel, type Forecast } from "./forecast";
 
 type Asset = {
   label: string; weightUsd: number; weightPct: number;
@@ -34,6 +35,7 @@ type Analytics = {
 type Snap = {
   generatedAt: string; totalUsd: number;
   analytics: Analytics | null;
+  forecast?: Forecast | null;
   history?: { days: number; underlyingSeries: Record<string, { t: number; value: number | null }[]> } | null;
   positions: { underlying: string; assetClass: string; bucket: string; usdValue: number | null }[];
   error?: string;
@@ -236,6 +238,12 @@ export default function AnalysisPage() {
                   : "Each day's move on its own, not accumulated. A trend reads as a run of bars on the same side, and a day the whole market moved shows as a band running straight across every ridge. The scale is set to the 98th percentile so one wild day cannot flatten the rest; bars that ran past it carry a white cap."}>
                 <Terrain ridges={terrain.ridges} days={terrain.days} mode={terrainMode} height={470} />
               </Card>
+            </div>
+          )}
+
+          {snap && snap.forecast && (
+            <div style={{ marginBottom: 14 }}>
+              <ForecastPanel f={snap.forecast} totalUsd={snap.totalUsd} />
             </div>
           )}
 
