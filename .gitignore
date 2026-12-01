@@ -33,3 +33,9 @@ _stale.js
 
 # Recorded funding / fill history. Real money, real positions - this repo is PUBLIC.
 portfolio/ledger/
+
+# Cost basis - what you actually paid. Gitignored like every other real config.
+portfolio/config/lots.json
+
+# Derived analysis artifacts - rebuilt by scripts, never committed.
+portfolio/cache/

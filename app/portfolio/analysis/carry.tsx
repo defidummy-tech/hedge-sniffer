@@ -56,6 +56,131 @@ function money(n: number) {
   return usd(n, Math.abs(n) >= 1000 ? 0 : 2);
 }
 
+export type Basis = {
+  rows: {
+    id: string; symbol: string; name: string | null; venue: string;
+    quantity: number; valueUsd: number; basisUsd: number; avgCost: number;
+    price: number | null; unrealisedUsd: number; unrealisedPct: number | null;
+    lots: number; flags: string[];
+  }[];
+  totals: { valueUsd: number; basisUsd: number; unrealisedUsd: number; unrealisedPct: number | null };
+  coverage: { coveredUsd: number; uncoveredUsd: number; totalUsd: number; pct: number; positionsCovered: number };
+  orphanLots: { match: string; quantity: number; costUsd: number }[];
+  notes: string[];
+  method: string;
+  configured: boolean;
+};
+
+/**
+ * What was paid, against what it is worth.
+ *
+ * The panel leads with coverage rather than with the P&L figure. A cost basis over
+ * part of a portfolio looks identical to one over all of it, and the number it
+ * produces reads like "how am I doing" when it is really "how am I doing on the part
+ * I wrote down" - so the share it speaks for is stated before the result, not after.
+ */
+export function BasisPanel(props: { basis?: Basis | null }) {
+  var b = props.basis;
+
+  if (!b || !b.configured) {
+    return (
+      <Card
+        title="What it cost"
+        subtitle="No cost basis recorded yet, so nothing here can say how any of it has performed."
+      >
+        <p style={{ fontSize: 12, color: INK2, lineHeight: 1.6 }}>
+          A chain can prove a token arrived in a wallet. It cannot say whether it was
+          bought, earned, airdropped or moved from another wallet of your own, and the
+          price at that moment is not on the chain either. So outside Hyperliquid — where
+          fills are recorded and the panel above reads them back — cost has to be stated
+          rather than derived.
+        </p>
+        <p style={{ fontSize: 12, color: INK2, lineHeight: 1.6, marginTop: 10 }}>
+          Copy <code style={{ color: INK }}>portfolio/config/lots.example.json</code> to{" "}
+          <code style={{ color: INK }}>lots.json</code> and add what you paid. One line per
+          purchase; several lines for the same asset are averaged, so you can append rather
+          than recalculate. It is gitignored, like every other real config in here.
+        </p>
+      </Card>
+    );
+  }
+
+  var t = b.totals;
+  var up = t.unrealisedUsd >= 0;
+
+  return (
+    <Card
+      title="What it cost"
+      subtitle={
+        "Cost basis against present value, for the " + b.coverage.pct.toFixed(0) +
+        "% of portfolio value that has lots recorded. " + b.method
+      }
+    >
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginBottom: 16 }}>
+        <Stat label="Coverage" value={b.coverage.pct.toFixed(0) + "%"} tone="flat"
+              sub={b.coverage.positionsCovered + " positions"}
+              hint="Everything below speaks for this share of the portfolio and no more." />
+        <Stat label="Cost basis" value={money(t.basisUsd)} tone="flat" sub="total paid, covered holdings" />
+        <Stat label="Value now" value={money(t.valueUsd)} tone="flat" sub="same holdings, today" />
+        <Stat label="Unrealised" value={money(t.unrealisedUsd)} tone={up ? "good" : "bad"}
+              sub={t.unrealisedPct == null ? "" : (t.unrealisedPct >= 0 ? "+" : "") + t.unrealisedPct.toFixed(1) + "% on cost"} />
+        <Stat label="Not covered" value={money(b.coverage.uncoveredUsd)} tone="flat"
+              sub="no lots recorded"
+              hint="These positions contribute nothing to the figures on the left — they are not treated as free." />
+      </div>
+
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+          <thead>
+            <tr style={{ color: INK3, fontSize: 10.5, textTransform: "uppercase", letterSpacing: .8 }}>
+              <th style={{ textAlign: "left", padding: "6px 10px 8px 0" }}>Holding</th>
+              <th style={{ textAlign: "right", padding: "6px 10px 8px" }}>Avg cost</th>
+              <th style={{ textAlign: "right", padding: "6px 10px 8px" }}>Basis</th>
+              <th style={{ textAlign: "right", padding: "6px 10px 8px" }}>Value</th>
+              <th style={{ textAlign: "right", padding: "6px 0 8px 10px" }}>Unrealised</th>
+            </tr>
+          </thead>
+          <tbody>
+            {b.rows.map(function (r) {
+              return (
+                <tr key={r.id} style={{ borderTop: "1px solid " + LINE }}>
+                  <td style={{ padding: "7px 10px 7px 0" }}>
+                    <span style={{ color: INK }}>{r.symbol}</span>
+                    <span style={{ color: INK3, fontSize: 10.5, marginLeft: 7 }}>{r.venue}</span>
+                    {r.flags.map(function (f, i) {
+                      return <div key={i} style={{ color: BAD, fontSize: 10.5, marginTop: 3, maxWidth: 520, lineHeight: 1.45 }}>! {f}</div>;
+                    })}
+                  </td>
+                  <td style={{ padding: "7px 10px", textAlign: "right", color: INK2, fontFamily: "ui-monospace, monospace" }}>{usd(r.avgCost)}</td>
+                  <td style={{ padding: "7px 10px", textAlign: "right", color: INK2, fontFamily: "ui-monospace, monospace" }}>{money(r.basisUsd)}</td>
+                  <td style={{ padding: "7px 10px", textAlign: "right", color: INK, fontFamily: "ui-monospace, monospace" }}>{money(r.valueUsd)}</td>
+                  <td style={{ padding: "7px 0 7px 10px", textAlign: "right", color: r.unrealisedUsd >= 0 ? GOOD : BAD, fontFamily: "ui-monospace, monospace", fontWeight: 600 }}>
+                    {money(r.unrealisedUsd)}
+                    {r.unrealisedPct != null && (
+                      <div style={{ color: INK3, fontSize: 10.5, fontWeight: 400 }}>
+                        {(r.unrealisedPct >= 0 ? "+" : "") + r.unrealisedPct.toFixed(1)}%
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {b.orphanLots.length > 0 && (
+        <p style={{ fontSize: 11, color: BAD, marginTop: 12, lineHeight: 1.5 }}>
+          {b.orphanLots.length} recorded lot{b.orphanLots.length > 1 ? "s" : ""} matched no
+          current holding ({b.orphanLots.map(function (o) { return o.match; }).join(", ")}).
+          Either the position was sold, or the symbol is a typo — this file is the only
+          input here, so neither can be detected any other way.
+        </p>
+      )}
+    </Card>
+  );
+}
+
 export function CarryPanel(props: { positions?: { source?: string; bucket: string; usdValue: number | null }[] }) {
   var [carry, setCarry] = useState<Carry | null>(null);
   var [err, setErr] = useState<string | null>(null);

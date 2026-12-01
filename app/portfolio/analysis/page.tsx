@@ -11,7 +11,7 @@ import {
 import { CorrelationSpace, CorrelationMatrix } from "./viz3d";
 import { Terrain } from "./terrain";
 import { ForecastPanel, SignalsPanel, type Forecast, type Signals } from "./forecast";
-import { CarryPanel } from "./carry";
+import { CarryPanel, BasisPanel, type Basis } from "./carry";
 
 type Asset = {
   label: string; weightUsd: number; weightPct: number;
@@ -36,6 +36,7 @@ type Analytics = {
 type Snap = {
   generatedAt: string; totalUsd: number;
   analytics: Analytics | null;
+  basis?: Basis | null;
   forecast?: Forecast | null;
   signals?: Signals | null;
   history?: { days: number; underlyingSeries: Record<string, { t: number; value: number | null }[]> } | null;
@@ -260,6 +261,7 @@ export default function AnalysisPage() {
               cost. It loads from its own endpoint, so a slow or cold ledger never
               delays the rest of the page. */}
           <div style={{ marginBottom: 14, display: "grid", gap: 14 }}>
+            <BasisPanel basis={snap ? snap.basis : undefined} />
             <CarryPanel positions={snap ? snap.positions : undefined} />
           </div>
 

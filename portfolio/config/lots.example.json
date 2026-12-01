@@ -1,0 +1,58 @@
+{
+  "_comment": "Copy to lots.json and fill in what you actually paid. lots.json is gitignored - this repo is public, so never commit real cost figures.",
+
+  "_how": [
+    "One entry per purchase. Several entries for the same symbol are averaged, so you",
+    "can add a line each time you buy instead of recalculating anything.",
+    "",
+    "Match a lot to a position in one of two ways:",
+    "  symbol      matches every position with that ticker, in any venue. Easiest.",
+    "  symbol +    narrows it to one venue, for when the same asset is held in two",
+    "  source      places at genuinely different prices. Source values are the ones in",
+    "              the dashboard: hyperliquid, bitcoin, solana, evm:base, broker-1, ...",
+    "  positionId  pins it to exactly one row, e.g. 'hl:spot:HYPE'. Most precise, but",
+    "              ids can change when a collector is reworked.",
+    "",
+    "costUsd is the TOTAL paid for that lot including fees, not the unit price.",
+    "quantity is what that lot bought.",
+    "",
+    "Cost basis is average-cost and is scaled to the quantity you currently hold, so",
+    "topping up a position without adding a lot understates your basis rather than",
+    "breaking. The dashboard flags any position whose recorded quantity has drifted",
+    "more than 2% from what is actually held.",
+    "",
+    "This is NOT a tax computation. There is no disposal record here, so it answers",
+    "'what is this worth against what I paid' and nothing else."
+  ],
+
+  "lots": [
+    {
+      "symbol": "BTC",
+      "quantity": 0.25,
+      "costUsd": 14500,
+      "date": "2024-03-11",
+      "note": "first buy"
+    },
+    {
+      "symbol": "BTC",
+      "quantity": 0.1,
+      "costUsd": 9100,
+      "date": "2025-01-20",
+      "note": "added - averaged with the lot above"
+    },
+    {
+      "symbol": "HYPE",
+      "source": "hyperliquid",
+      "quantity": 420,
+      "costUsd": 11000,
+      "date": "2025-06-02",
+      "note": "source narrows this to the Hyperliquid holding only"
+    },
+    {
+      "positionId": "hl:spot:USDC",
+      "quantity": 5000,
+      "costUsd": 5000,
+      "note": "positionId pins a lot to exactly one row"
+    }
+  ]
+}

@@ -15,6 +15,7 @@ import { buildForecast } from "./forecast.mjs";
 import { buildSignals } from "./signals.mjs";
 import { buildHistory, build24hChange, attachChange } from "./history.mjs";
 import { record as recordSnapshot, measuredSeries } from "./snapshots.mjs";
+import { buildBasis } from "./basis.mjs";
 
 var HERE = path.dirname(fileURLToPath(import.meta.url));
 var CONFIG_DIR = path.join(HERE, "..", "config");
@@ -39,6 +40,14 @@ function readJson(name) {
   throw new Error("portfolio/config/" + name + " not found");
 }
 
+/** Same, for a config whose absence is a valid state rather than a misconfiguration. */
+function readJsonOptional(name) {
+  var real = path.join(CONFIG_DIR, name);
+  if (!fs.existsSync(real)) return null;
+  try { return JSON.parse(fs.readFileSync(real, "utf8")); }
+  catch (e) { return { _parseError: name + ": " + e.message }; }
+}
+
 /**
  * Run every collector and return one normalized snapshot.
  *
@@ -52,6 +61,10 @@ export async function collectAll(opts) {
   var wallets = o.wallets || readJson("wallets.json");
   var equities = o.equities || readJson("equities.json");
   var overrides = o.overrides || readJson("overrides.json");
+  // Optional, unlike the three above: a portfolio is perfectly usable with no cost
+  // basis recorded, and demanding the file would break every existing install for a
+  // feature nobody has opted into yet. Absent simply means nothing is covered.
+  var lots = o.lots || readJsonOptional("lots.json");
 
   var copts = {
     dustUsd: overrides.dustUsd,
@@ -175,6 +188,21 @@ export async function collectAll(opts) {
     snap.snapshotWrite = recordSnapshot(snap);
   }
   snap.measured = measuredSeries();
+
+  // Cost basis last: it reads the finished position list, and a bad lots file must
+  // degrade to "nothing covered" rather than take the whole snapshot down with it.
+  try {
+    if (lots && lots._parseError) {
+      warnings.push("lots.json could not be parsed, cost basis skipped: " + lots._parseError);
+      snap.basis = buildBasis(snap.positions, null);
+    } else {
+      snap.basis = buildBasis(snap.positions, lots);
+      (snap.basis.notes || []).forEach(function (n) { warnings.push("lots: " + n); });
+    }
+  } catch (e) {
+    warnings.push("cost basis failed: " + e.message);
+    snap.basis = null;
+  }
 
   return snap;
 }
