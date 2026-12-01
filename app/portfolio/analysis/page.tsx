@@ -12,6 +12,7 @@ import { CorrelationSpace, CorrelationMatrix } from "./viz3d";
 import { Terrain } from "./terrain";
 import { ForecastPanel, SignalsPanel, type Forecast, type Signals } from "./forecast";
 import { CarryPanel, BasisPanel, type Basis } from "./carry";
+import { MaGridPanel } from "./magrid";
 
 type Asset = {
   label: string; weightUsd: number; weightPct: number;
@@ -263,6 +264,7 @@ export default function AnalysisPage() {
           <div style={{ marginBottom: 14, display: "grid", gap: 14 }}>
             <BasisPanel basis={snap ? snap.basis : undefined} />
             <CarryPanel positions={snap ? snap.positions : undefined} />
+            <MaGridPanel />
           </div>
 
           <div style={{ marginBottom: 14 }}>
