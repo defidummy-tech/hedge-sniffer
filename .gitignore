@@ -30,3 +30,6 @@ portfolio/snapshots/
 _s.json
 _cmp.js
 _stale.js
+
+# Recorded funding / fill history. Real money, real positions - this repo is PUBLIC.
+portfolio/ledger/

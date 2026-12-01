@@ -11,6 +11,7 @@ import {
 import { CorrelationSpace, CorrelationMatrix } from "./viz3d";
 import { Terrain } from "./terrain";
 import { ForecastPanel, SignalsPanel, type Forecast, type Signals } from "./forecast";
+import { CarryPanel } from "./carry";
 
 type Asset = {
   label: string; weightUsd: number; weightPct: number;
@@ -38,7 +39,7 @@ type Snap = {
   forecast?: Forecast | null;
   signals?: Signals | null;
   history?: { days: number; underlyingSeries: Record<string, { t: number; value: number | null }[]> } | null;
-  positions: { underlying: string; assetClass: string; bucket: string; usdValue: number | null }[];
+  positions: { underlying: string; assetClass: string; bucket: string; usdValue: number | null; source?: string }[];
   error?: string;
 };
 
@@ -253,6 +254,14 @@ export default function AnalysisPage() {
               <SignalsPanel g={snap.signals} />
             </div>
           )}
+
+          {/* Sits here on purpose: everything above measures the portfolio as it
+              stands, and this is where that turns into what holding it has actually
+              cost. It loads from its own endpoint, so a slow or cold ledger never
+              delays the rest of the page. */}
+          <div style={{ marginBottom: 14, display: "grid", gap: 14 }}>
+            <CarryPanel positions={snap ? snap.positions : undefined} />
+          </div>
 
           <div style={{ marginBottom: 14 }}>
             <Card title="Correlation space"
