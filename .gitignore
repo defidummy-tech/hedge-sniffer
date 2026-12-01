@@ -5,7 +5,19 @@ out
 .env.local
 .DS_Store
 *.txt
+# ...but the bot's dependency list has to ship, or a fresh clone cannot install
+# it. `*.txt` above exists to catch key dumps; it was also silently excluding
+# this.
+!hl-rs-bot/requirements.txt
 .claude/
+
+# TypeScript incremental build output - machine-specific, never useful in git
+tsconfig.tsbuildinfo
+
+# The BTC trend bot is its own repository (private - it holds a live strategy).
+# It lives here on disk because the scheduled task points at this path, but it
+# is versioned separately and must never be committed into this public repo.
+hl-rs-bot/
 
 # Personal portfolio data — this repo is PUBLIC.
 # Real addresses and holdings stay local; only *.example.json is committed.
@@ -13,3 +25,8 @@ portfolio/config/wallets.json
 portfolio/config/equities.json
 portfolio/config/overrides.json
 portfolio/snapshots/
+
+# one-off scratch output - never commit (contains wallet + balances)
+_s.json
+_cmp.js
+_stale.js
